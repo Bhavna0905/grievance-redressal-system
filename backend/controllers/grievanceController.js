@@ -2,14 +2,90 @@
 const Grievance = require("../models/Grievance");
 const User = require("../models/User");
 
+const {
+    calculateSLADeadline,
+    addWorkingDays,
+    isWorkingDay,
+    getISTParts
+} = require("../services/slaService");
+
 const contractorGrievanceFields = "-internalNotes -__v";
+
+const SLA_RULES = {
+    L1: { acknowledgementDays: 2, resolutionDays: 7 },
+    L2: { acknowledgementDays: 5, resolutionDays: 5 },
+    L3: { acknowledgementDays: 5, resolutionDays: 5 }
+};
+
+// Count working dates after pause date through resume date.
+// Same-day pause/resume does not add a full working day.
+const countPausedWorkingDays = async (pausedAt, resumedAt) => {
+    const start = getISTParts(pausedAt);
+    const end = getISTParts(resumedAt);
+
+    let current = new Date(Date.UTC(
+        start.year, start.month - 1, start.day
+    ));
+
+    const endDate = new Date(Date.UTC(
+        end.year, end.month - 1, end.day
+    ));
+
+    let count = 0;
+
+    while (current < endDate) {
+        current.setUTCDate(current.getUTCDate() + 1);
+
+        const date = new Date(Date.UTC(
+            current.getUTCFullYear(),
+            current.getUTCMonth(),
+            current.getUTCDate(),
+            9
+        ));
+
+        if (await isWorkingDay(date)) {
+            count++;
+        }
+    }
+
+    return count;
+};
+
+// Calculate deadlines for a grievance at a particular officer level
+const setSLADeadlines = async (grievance, level, startDate) => {
+    const rules = SLA_RULES[level];
+
+    if (!rules) {
+        throw new Error("Invalid SLA officer level");
+    }
+
+    grievance.slaStartedAt = startDate;
+
+    grievance.acknowledgementDeadline =
+        await calculateSLADeadline(
+            startDate,
+            rules.acknowledgementDays
+        );
+
+    grievance.resolutionDeadline =
+        await calculateSLADeadline(
+            startDate,
+            rules.resolutionDays
+        );
+};
 
 // 1. Submit grievance
 const submitGrievance = async (req, res) => {
     try {
         const {
-            title, description, category, priority,
-            attachments, packageName, claimAmount, relatedReference
+            title,
+            description,
+            category,
+            priority,
+            attachments,
+            packageName,
+            claimAmount,
+            relatedReference
         } = req.body;
 
         if (!title || !description || !category) {
@@ -19,7 +95,9 @@ const submitGrievance = async (req, res) => {
             });
         }
 
-        const grievance = await Grievance.create({
+        const submittedAt = new Date();
+
+        const grievance = new Grievance({
             title,
             description,
             category,
@@ -38,6 +116,11 @@ const submitGrievance = async (req, res) => {
             }]
         });
 
+        // Initial SLA uses L1 rules until admin assigns an officer.
+        await setSLADeadlines(grievance, "L1", submittedAt);
+
+        await grievance.save();
+
         res.status(201).json({
             success: true,
             message: "Grievance submitted successfully",
@@ -45,6 +128,7 @@ const submitGrievance = async (req, res) => {
         });
     } catch (error) {
         console.error("Submit error:", error);
+
         res.status(500).json({
             success: false,
             message: "Server error while submitting grievance"
@@ -67,6 +151,8 @@ const getMyGrievances = async (req, res) => {
             grievances
         });
     } catch (error) {
+        console.error("Fetch grievances error:", error);
+
         res.status(500).json({
             success: false,
             message: "Error fetching grievances"
@@ -94,6 +180,8 @@ const getGrievanceByTrackingId = async (req, res) => {
             grievance
         });
     } catch (error) {
+        console.error("Tracking error:", error);
+
         res.status(500).json({
             success: false,
             message: "Error tracking grievance"
@@ -114,6 +202,7 @@ const assignGrievance = async (req, res) => {
         }
 
         const grievance = await Grievance.findById(req.params.id);
+
         if (!grievance) {
             return res.status(404).json({
                 success: false,
@@ -123,8 +212,12 @@ const assignGrievance = async (req, res) => {
 
         const officer = await User.findById(officerId);
 
-        if (!officer || officer.role !== "officer" ||
-            !officer.isActive || !officer.officerLevel) {
+        if (
+            !officer ||
+            officer.role !== "officer" ||
+            !officer.isActive ||
+            !officer.officerLevel
+        ) {
             return res.status(400).json({
                 success: false,
                 message: "Invalid or inactive officer"
@@ -135,6 +228,13 @@ const assignGrievance = async (req, res) => {
 
         grievance.assignedTo = officer._id;
         grievance.assignedLevel = officer.officerLevel;
+
+        // SLA remains based on original submission time.
+        await setSLADeadlines(
+            grievance,
+            officer.officerLevel,
+            grievance.createdAt
+        );
 
         grievance.statusHistory.push({
             fromStatus: previousStatus,
@@ -152,6 +252,7 @@ const assignGrievance = async (req, res) => {
         });
     } catch (error) {
         console.error("Assignment error:", error);
+
         res.status(500).json({
             success: false,
             message: "Server error while assigning grievance"
@@ -159,7 +260,7 @@ const assignGrievance = async (req, res) => {
     }
 };
 
-// 5. Status transitions
+// 5. Allowed status transitions
 const allowedTransitions = {
     Submitted: ["Acknowledged"],
     Acknowledged: ["Under Review"],
@@ -194,6 +295,13 @@ const updateGrievanceStatus = async (req, res) => {
             });
         }
 
+        if (!SLA_RULES[grievance.assignedLevel]) {
+            return res.status(400).json({
+                success: false,
+                message: "An officer must be assigned before updating status"
+            });
+        }
+
         const allowed = allowedTransitions[grievance.status] || [];
 
         if (!allowed.includes(status)) {
@@ -204,11 +312,82 @@ const updateGrievanceStatus = async (req, res) => {
         }
 
         const previousStatus = grievance.status;
-        grievance.status = status;
+        const now = new Date();
 
+        // Acknowledgement completed
+        if (status === "Acknowledged") {
+            grievance.acknowledgementCompletedAt = now;
+        }
+
+        // Pause SLA when waiting for contractor
+        if (status === "Awaiting Contractor") {
+            grievance.isSlaPaused = true;
+            grievance.slaPausedAt = now;
+
+            grievance.slaPauseHistory.push({
+                pausedAt: now,
+                resumedAt: null,
+                durationMs: 0
+            });
+        }
+
+        // Resume SLA when contractor responds
+        if (
+            status === "Under Review" &&
+            previousStatus === "Awaiting Contractor"
+        ) {
+            if (grievance.isSlaPaused && grievance.slaPausedAt) {
+                const pausedAt = grievance.slaPausedAt;
+
+                const pausedWorkingDays =
+                    await countPausedWorkingDays(pausedAt, now);
+
+                // Extend both deadlines by paused working days.
+                if (pausedWorkingDays > 0) {
+                    if (grievance.acknowledgementDeadline) {
+                        grievance.acknowledgementDeadline =
+                            await addWorkingDays(
+                                grievance.acknowledgementDeadline,
+                                pausedWorkingDays
+                            );
+                    }
+
+                    if (grievance.resolutionDeadline) {
+                        grievance.resolutionDeadline =
+                            await addWorkingDays(
+                                grievance.resolutionDeadline,
+                                pausedWorkingDays
+                            );
+                    }
+                }
+
+                grievance.totalPausedDurationMs =
+                    (grievance.totalPausedDurationMs || 0) +
+                    (now.getTime() - pausedAt.getTime());
+
+                const latestPause =
+                    grievance.slaPauseHistory[
+                        grievance.slaPauseHistory.length - 1
+                    ];
+
+                if (latestPause && !latestPause.resumedAt) {
+                    latestPause.resumedAt = now;
+                    latestPause.durationMs =
+                        now.getTime() - pausedAt.getTime();
+                }
+
+                grievance.slaPausedAt = null;
+                grievance.isSlaPaused = false;
+            }
+        }
+
+        // Resolution completed
         if (status === "Resolved") {
             grievance.resolutionRemarks = remarks || "";
+            grievance.resolutionCompletedAt = now;
         }
+
+        grievance.status = status;
 
         grievance.statusHistory.push({
             fromStatus: previousStatus,
@@ -226,6 +405,7 @@ const updateGrievanceStatus = async (req, res) => {
         });
     } catch (error) {
         console.error("Status update error:", error);
+
         res.status(500).json({
             success: false,
             message: "Server error while updating status"
@@ -276,6 +456,8 @@ const addInternalNote = async (req, res) => {
             message: "Internal note added successfully"
         });
     } catch (error) {
+        console.error("Internal note error:", error);
+
         res.status(500).json({
             success: false,
             message: "Error adding internal note"
@@ -302,6 +484,8 @@ const getOfficerGrievances = async (req, res) => {
             grievances
         });
     } catch (error) {
+        console.error("Officer dashboard error:", error);
+
         res.status(500).json({
             success: false,
             message: "Error fetching officer grievances"
@@ -331,9 +515,27 @@ const reopenGrievance = async (req, res) => {
             });
         }
 
+        if (!SLA_RULES[grievance.assignedLevel]) {
+            return res.status(400).json({
+                success: false,
+                message: "Cannot reopen grievance without an assigned officer"
+            });
+        }
+
         const previousStatus = grievance.status;
+        const now = new Date();
 
         grievance.status = "Reopened";
+        grievance.resolutionCompletedAt = null;
+
+        // Start a fresh resolution SLA for the reopened grievance.
+        const rules = SLA_RULES[grievance.assignedLevel];
+
+        grievance.resolutionDeadline =
+            await calculateSLADeadline(
+                now,
+                rules.resolutionDays
+            );
 
         grievance.statusHistory.push({
             fromStatus: previousStatus,
@@ -355,6 +557,7 @@ const reopenGrievance = async (req, res) => {
         });
     } catch (error) {
         console.error("Reopen error:", error);
+
         res.status(500).json({
             success: false,
             message: "Server error while reopening grievance"

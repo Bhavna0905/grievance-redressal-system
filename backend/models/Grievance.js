@@ -2,7 +2,7 @@
 const mongoose = require("mongoose");
 const crypto = require("crypto");
 
-// Internal note schema
+// Internal notes: visible only to officers and admins
 const internalNoteSchema = new mongoose.Schema({
     message: {
         type: String,
@@ -20,7 +20,7 @@ const internalNoteSchema = new mongoose.Schema({
     }
 });
 
-// Status history schema
+// Status history and audit trail
 const statusHistorySchema = new mongoose.Schema({
     fromStatus: {
         type: String,
@@ -45,12 +45,59 @@ const statusHistorySchema = new mongoose.Schema({
     }
 });
 
+// SLA pause/resume history
+const slaPauseHistorySchema = new mongoose.Schema({
+    pausedAt: {
+        type: Date,
+        required: true
+    },
+    resumedAt: {
+        type: Date,
+        default: null
+    },
+    durationMs: {
+        type: Number,
+        default: 0
+    }
+});
+
+// Escalation history
+const escalationHistorySchema = new mongoose.Schema({
+    fromLevel: {
+        type: String,
+        enum: ["L1", "L2", "L3"],
+        required: true
+    },
+    toLevel: {
+        type: String,
+        enum: ["L1", "L2", "L3"],
+        required: true
+    },
+    previousOfficer: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "User",
+        default: null
+    },
+    newOfficer: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "User",
+        required: true
+    },
+    escalatedAt: {
+        type: Date,
+        default: Date.now
+    },
+    reason: {
+        type: String,
+        default: "SLA deadline breached"
+    }
+});
+
 const grievanceSchema = new mongoose.Schema(
     {
         trackingId: {
             type: String,
-            unique: true,
-            index: true
+            unique: true
         },
 
         title: {
@@ -65,7 +112,6 @@ const grievanceSchema = new mongoose.Schema(
             trim: true
         },
 
-        // Categories based on contractor grievances
         category: {
             type: String,
             required: true,
@@ -104,7 +150,6 @@ const grievanceSchema = new mongoose.Schema(
             default: "Medium"
         },
 
-        // Complete grievance workflow
         status: {
             type: String,
             enum: [
@@ -146,18 +191,87 @@ const grievanceSchema = new mongoose.Schema(
             default: ""
         },
 
-        // Only officers/admin should access these notes
+        // Private officer/admin notes
         internalNotes: [internalNoteSchema],
 
-        // Record every status change
-        statusHistory: [statusHistorySchema]
+        // Complete status audit trail
+        statusHistory: [statusHistorySchema],
+
+        // -------------------------
+        // SLA MANAGEMENT FIELDS
+        // -------------------------
+
+        slaStartedAt: {
+            type: Date,
+            default: null
+        },
+
+        acknowledgementDeadline: {
+            type: Date,
+            default: null
+        },
+
+        resolutionDeadline: {
+            type: Date,
+            default: null
+        },
+
+        acknowledgementCompletedAt: {
+            type: Date,
+            default: null
+        },
+
+        resolutionCompletedAt: {
+            type: Date,
+            default: null
+        },
+
+        slaPausedAt: {
+            type: Date,
+            default: null
+        },
+
+        totalPausedDurationMs: {
+            type: Number,
+            default: 0,
+            min: 0
+        },
+
+        isSlaPaused: {
+            type: Boolean,
+            default: false
+        },
+
+        slaPauseHistory: [slaPauseHistorySchema],
+
+        // -------------------------
+        // ESCALATION MANAGEMENT
+        // -------------------------
+
+        escalationCount: {
+            type: Number,
+            default: 0
+        },
+
+        lastEscalatedAt: {
+            type: Date,
+            default: null
+        },
+
+        escalationHistory: [escalationHistorySchema],
+
+        // Prevent repeated escalation for the same deadline
+        lastEscalatedDeadline: {
+            type: Date,
+            default: null
+        }
     },
     {
         timestamps: true
     }
 );
 
-// Automatically generate tracking ID
+// Generate unique tracking ID
 grievanceSchema.pre("validate", function () {
     if (!this.trackingId) {
         this.trackingId =

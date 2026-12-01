@@ -6,19 +6,19 @@ const helmet = require("helmet");
 
 dotenv.config();
 
-// Database connection
 const connectDB = require("./config/db");
 
-// Routes
 const authRoutes = require("./routes/authRoutes");
+const grievanceRoutes = require("./routes/grievanceRoutes");
 
-// Middleware
 const {
     protect,
     authorize
 } = require("./middleware/authMiddleware");
 
-const grievanceRoutes = require("./routes/grievanceRoutes");
+const {
+    checkEscalations
+} = require("./services/escalationService");
 
 const app = express();
 
@@ -31,7 +31,7 @@ app.use(cors({
 
 app.use(express.json());
 
-// Health check route
+// Health check
 app.get("/", (req, res) => {
     res.json({
         success: true,
@@ -39,12 +39,11 @@ app.get("/", (req, res) => {
     });
 });
 
+// API routes
 app.use("/api/grievances", grievanceRoutes);
-
-// Authentication routes
 app.use("/api/auth", authRoutes);
 
-// Protected user profile route
+// Profile
 app.get("/api/auth/profile", protect, (req, res) => {
     res.json({
         success: true,
@@ -57,7 +56,7 @@ app.get("/api/auth/profile", protect, (req, res) => {
     });
 });
 
-// Admin-only route
+// Admin dashboard
 app.get(
     "/api/admin/dashboard",
     protect,
@@ -70,7 +69,7 @@ app.get(
     }
 );
 
-// Officer-only route
+// Officer dashboard
 app.get(
     "/api/officer/dashboard",
     protect,
@@ -83,7 +82,7 @@ app.get(
     }
 );
 
-// Contractor-only route
+// Contractor dashboard
 app.get(
     "/api/contractor/dashboard",
     protect,
@@ -96,6 +95,24 @@ app.get(
     }
 );
 
+// Prevent overlapping escalation checks
+let escalationCheckRunning = false;
+
+const runEscalationCheck = async () => {
+    if (escalationCheckRunning) {
+        return;
+    }
+
+    escalationCheckRunning = true;
+
+    try {
+        await checkEscalations();
+    } catch (error) {
+        console.error("Scheduler error:", error);
+    } finally {
+        escalationCheckRunning = false;
+    }
+};
 
 // Start server
 const startServer = async () => {
@@ -106,6 +123,14 @@ const startServer = async () => {
 
         app.listen(PORT, () => {
             console.log(`Server running on port ${PORT}`);
+
+            // Check overdue grievances immediately
+            runEscalationCheck();
+
+            // Repeat every 60 seconds
+            setInterval(runEscalationCheck, 60 * 1000);
+
+            console.log("SLA escalation scheduler started.");
         });
 
     } catch (error) {
