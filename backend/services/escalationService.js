@@ -126,7 +126,18 @@ const escalateGrievance = async (grievance, deadline, now) => {
         return false;
     }
 
-    const nextOfficer = await findOfficer(nextLevel);
+    let nextOfficer;
+
+    const snapshotKey = `${nextLevel.toLowerCase()}Officer`;
+    const snapshotOfficerId = grievance.routingSnapshot?.[snapshotKey];
+
+    if (snapshotOfficerId) {
+    // Use the officer saved when this grievance was submitted.
+    nextOfficer = await User.findById(snapshotOfficerId);
+    } else {
+    // Fallback for older grievances created before routing snapshots existed.
+    nextOfficer = await findOfficer(nextLevel);
+    }
 
     if (!nextOfficer) {
         console.log(`No active ${nextLevel} officer available.`);

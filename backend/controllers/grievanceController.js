@@ -207,6 +207,12 @@ const grievance = new Grievance({
     assignedTo: routing.l1Officer,
     assignedLevel: "L1",
 
+    routingSnapshot: {
+    l1Officer: routing.l1Officer,
+    l2Officer: routing.l2Officer,
+    l3Officer: routing.l3Officer
+    },
+
     duplicateOf: duplicateOf || null,
     status: "Submitted",
     statusHistory: [{

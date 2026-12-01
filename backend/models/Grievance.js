@@ -171,6 +171,28 @@ const grievanceSchema = new mongoose.Schema(
             default: null
         },
 
+
+        // Officer routing snapshot captured at grievance submission
+        // Existing grievances retain their original routing.
+        routingSnapshot: {
+            l1Officer: {
+                type: mongoose.Schema.Types.ObjectId,
+                ref: "User",
+                default: null
+            },
+            l2Officer: {
+                type: mongoose.Schema.Types.ObjectId,
+                ref: "User",
+                default: null
+            },
+            l3Officer: {
+                type: mongoose.Schema.Types.ObjectId,
+                ref: "User",
+                default: null
+            }
+        },
+
+
         attachments: [{
             type: String
         }],
