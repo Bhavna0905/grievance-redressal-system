@@ -193,7 +193,13 @@ const grievanceSchema = new mongoose.Schema(
         },
 
         // Private officer/admin notes
-        internalNotes: [internalNoteSchema],
+        // Private officer/admin notes
+internalNotes: [internalNoteSchema],
+
+// Private officer/admin attachments
+internalAttachments: [{
+    type: String
+}],
 
         // Complete status audit trail
         statusHistory: [statusHistorySchema],

@@ -10,7 +10,8 @@ const {
 
 const { getCurrentTime } = require("../services/testClockService");
 
-const contractorGrievanceFields = "-internalNotes -__v";
+const contractorGrievanceFields =
+    "-internalNotes -internalAttachments -__v";
 
 const SLA_RULES = {
     L1: { acknowledgementDays: 2, resolutionDays: 7 },
@@ -461,6 +462,83 @@ const addInternalNote = async (req, res) => {
     }
 };
 
+
+const fs = require("fs");
+
+// Securely download an internal attachment
+const downloadInternalAttachment = async (req, res) => {
+    try {
+        const { id, attachmentIndex } = req.params;
+
+        const index = Number(attachmentIndex);
+
+        if (!Number.isInteger(index) || index < 0) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid attachment index"
+            });
+        }
+
+        const grievance = await Grievance.findById(id);
+
+        if (!grievance) {
+            return res.status(404).json({
+                success: false,
+                message: "Grievance not found"
+            });
+        }
+
+        // Only assigned officers and admins can access
+        if (
+            req.user.role === "officer" &&
+            grievance.assignedTo?.toString() !== req.user._id.toString()
+        ) {
+            return res.status(403).json({
+                success: false,
+                message: "This grievance is not assigned to you"
+            });
+        }
+
+        if (
+            !grievance.internalAttachments ||
+            index >= grievance.internalAttachments.length
+        ) {
+            return res.status(404).json({
+                success: false,
+                message: "Internal attachment not found"
+            });
+        }
+
+        const filename = path.basename(
+            grievance.internalAttachments[index]
+        );
+
+        const filePath = path.join(
+            __dirname,
+            "../uploads/internal",
+            filename
+        );
+
+        if (!fs.existsSync(filePath)) {
+            return res.status(404).json({
+                success: false,
+                message: "Attachment file not found"
+            });
+        }
+
+        return res.download(filePath);
+
+    } catch (error) {
+        console.error("Internal download error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Error downloading internal attachment"
+        });
+    }
+};
+
+
 // 8. Officer/admin dashboard
 const getOfficerGrievances = async (req, res) => {
     try {
@@ -568,6 +646,7 @@ module.exports = {
     assignGrievance,
     updateGrievanceStatus,
     addInternalNote,
+    downloadInternalAttachment,
     getOfficerGrievances,
     reopenGrievance
 };
