@@ -159,7 +159,8 @@ const grievanceSchema = new mongoose.Schema(
                 "Awaiting Contractor",
                 "Resolved",
                 "Closed",
-                "Reopened"
+                "Reopened",
+                "Breached"
             ],
             default: "Submitted"
         },

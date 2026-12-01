@@ -6,6 +6,8 @@ const {
     calculateSLADeadline
 } = require("./slaService");
 
+const { getCurrentTime } = require("./testClockService");
+
 const SLA_RULES = {
     L1: { acknowledgementDays: 2, resolutionDays: 7 },
     L2: { acknowledgementDays: 5, resolutionDays: 5 },
@@ -38,7 +40,7 @@ const getCurrentDeadline = (grievance) => {
     return grievance.resolutionDeadline;
 };
 
-const escalateGrievance = async (grievance, deadline) => {
+const escalateGrievance = async (grievance, deadline, now) => {
     const currentLevel = grievance.assignedLevel;
 
     const nextLevel = {
@@ -47,10 +49,45 @@ const escalateGrievance = async (grievance, deadline) => {
         L3: null
     }[currentLevel];
 
+    // After L3, mark grievance as Breached
     if (!nextLevel) {
-        console.log(
-            `Maximum escalation level reached: ${grievance.trackingId}`
+        const breached = await Grievance.findOneAndUpdate(
+            {
+                _id: grievance._id,
+                assignedLevel: "L3",
+                status: { $in: ACTIVE_STATUSES },
+                isSlaPaused: { $ne: true },
+                lastEscalatedDeadline: { $ne: deadline },
+                [grievance.status === "Submitted" &&
+                !grievance.acknowledgementCompletedAt
+                    ? "acknowledgementDeadline"
+                    : "resolutionDeadline"]: deadline
+            },
+            {
+                $set: {
+                    status: "Breached",
+                    lastEscalatedAt: now,
+                    lastEscalatedDeadline: deadline
+                },
+                $push: {
+                    statusHistory: {
+                        fromStatus: grievance.status,
+                        toStatus: "Breached",
+                        changedBy: grievance.assignedTo,
+                        remarks: "SLA breached after Level 3"
+                    }
+                }
+            },
+            { new: true, runValidators: true }
         );
+
+        if (breached) {
+            console.log(
+                `${grievance.trackingId}: Marked as Breached`
+            );
+            return true;
+        }
+
         return false;
     }
 
@@ -61,7 +98,6 @@ const escalateGrievance = async (grievance, deadline) => {
         return false;
     }
 
-    const now = new Date();
     const rules = SLA_RULES[nextLevel];
 
     const acknowledgementDeadline = await calculateSLADeadline(
@@ -76,8 +112,7 @@ const escalateGrievance = async (grievance, deadline) => {
 
     const previousOfficer = grievance.assignedTo;
 
-    // Atomic update: only one scheduler execution can escalate
-    // this grievance for this particular breached deadline.
+    // Atomic update prevents duplicate escalation
     const updatedGrievance = await Grievance.findOneAndUpdate(
         {
             _id: grievance._id,
@@ -139,6 +174,9 @@ const escalateGrievance = async (grievance, deadline) => {
 
 const checkEscalations = async () => {
     try {
+        // Use Test Clock instead of actual server time
+        const now = await getCurrentTime();
+
         const grievances = await Grievance.find({
             assignedTo: { $ne: null },
             isSlaPaused: { $ne: true },
@@ -148,11 +186,11 @@ const checkEscalations = async () => {
         for (const grievance of grievances) {
             const deadline = getCurrentDeadline(grievance);
 
-            if (!deadline || new Date() <= new Date(deadline)) {
+            if (!deadline || now <= new Date(deadline)) {
                 continue;
             }
 
-            await escalateGrievance(grievance, deadline);
+            await escalateGrievance(grievance, deadline, now);
         }
     } catch (error) {
         console.error("Escalation check failed:", error);

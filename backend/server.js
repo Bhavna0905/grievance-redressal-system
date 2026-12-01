@@ -20,6 +20,8 @@ const {
     checkEscalations
 } = require("./services/escalationService");
 
+const testClockRoutes = require("./routes/testClockRoutes");
+
 const app = express();
 
 // Global middleware
@@ -42,6 +44,7 @@ app.get("/", (req, res) => {
 // API routes
 app.use("/api/grievances", grievanceRoutes);
 app.use("/api/auth", authRoutes);
+app.use("/api/admin/test-clock", testClockRoutes);
 
 // Profile
 app.get("/api/auth/profile", protect, (req, res) => {

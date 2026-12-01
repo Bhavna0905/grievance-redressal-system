@@ -4,10 +4,11 @@ const User = require("../models/User");
 
 const {
     calculateSLADeadline,
-    addWorkingDays,
-    isWorkingDay,
-    getISTParts
+    calculateWorkingMilliseconds,
+    addWorkingMilliseconds
 } = require("../services/slaService");
+
+const { getCurrentTime } = require("../services/testClockService");
 
 const contractorGrievanceFields = "-internalNotes -__v";
 
@@ -17,41 +18,7 @@ const SLA_RULES = {
     L3: { acknowledgementDays: 5, resolutionDays: 5 }
 };
 
-// Count working dates after pause date through resume date.
-// Same-day pause/resume does not add a full working day.
-const countPausedWorkingDays = async (pausedAt, resumedAt) => {
-    const start = getISTParts(pausedAt);
-    const end = getISTParts(resumedAt);
-
-    let current = new Date(Date.UTC(
-        start.year, start.month - 1, start.day
-    ));
-
-    const endDate = new Date(Date.UTC(
-        end.year, end.month - 1, end.day
-    ));
-
-    let count = 0;
-
-    while (current < endDate) {
-        current.setUTCDate(current.getUTCDate() + 1);
-
-        const date = new Date(Date.UTC(
-            current.getUTCFullYear(),
-            current.getUTCMonth(),
-            current.getUTCDate(),
-            9
-        ));
-
-        if (await isWorkingDay(date)) {
-            count++;
-        }
-    }
-
-    return count;
-};
-
-// Calculate deadlines for a grievance at a particular officer level
+// Set SLA deadlines for the assigned officer level
 const setSLADeadlines = async (grievance, level, startDate) => {
     const rules = SLA_RULES[level];
 
@@ -95,7 +62,8 @@ const submitGrievance = async (req, res) => {
             });
         }
 
-        const submittedAt = new Date();
+        // Use Test Clock time instead of actual server time
+        const submittedAt = await getCurrentTime();
 
         const grievance = new Grievance({
             title,
@@ -116,8 +84,11 @@ const submitGrievance = async (req, res) => {
             }]
         });
 
-        // Initial SLA uses L1 rules until admin assigns an officer.
-        await setSLADeadlines(grievance, "L1", submittedAt);
+        await setSLADeadlines(
+            grievance,
+            "L1",
+            submittedAt
+        );
 
         await grievance.save();
 
@@ -229,11 +200,11 @@ const assignGrievance = async (req, res) => {
         grievance.assignedTo = officer._id;
         grievance.assignedLevel = officer.officerLevel;
 
-        // SLA remains based on original submission time.
+        // Preserve the original SLA start time.
         await setSLADeadlines(
             grievance,
             officer.officerLevel,
-            grievance.createdAt
+            grievance.slaStartedAt || grievance.createdAt
         );
 
         grievance.statusHistory.push({
@@ -312,15 +283,24 @@ const updateGrievanceStatus = async (req, res) => {
         }
 
         const previousStatus = grievance.status;
-        const now = new Date();
+
+        // Use simulated time for SLA events
+        const now = await getCurrentTime();
 
         // Acknowledgement completed
         if (status === "Acknowledged") {
             grievance.acknowledgementCompletedAt = now;
         }
 
-        // Pause SLA when waiting for contractor
+        // Pause both SLA clocks when waiting for contractor
         if (status === "Awaiting Contractor") {
+            if (grievance.isSlaPaused) {
+                return res.status(400).json({
+                    success: false,
+                    message: "SLA is already paused"
+                });
+            }
+
             grievance.isSlaPaused = true;
             grievance.slaPausedAt = now;
 
@@ -331,54 +311,70 @@ const updateGrievanceStatus = async (req, res) => {
             });
         }
 
-        // Resume SLA when contractor responds
+        // Resume both SLA clocks
         if (
             status === "Under Review" &&
             previousStatus === "Awaiting Contractor"
         ) {
-            if (grievance.isSlaPaused && grievance.slaPausedAt) {
-                const pausedAt = grievance.slaPausedAt;
-
-                const pausedWorkingDays =
-                    await countPausedWorkingDays(pausedAt, now);
-
-                // Extend both deadlines by paused working days.
-                if (pausedWorkingDays > 0) {
-                    if (grievance.acknowledgementDeadline) {
-                        grievance.acknowledgementDeadline =
-                            await addWorkingDays(
-                                grievance.acknowledgementDeadline,
-                                pausedWorkingDays
-                            );
-                    }
-
-                    if (grievance.resolutionDeadline) {
-                        grievance.resolutionDeadline =
-                            await addWorkingDays(
-                                grievance.resolutionDeadline,
-                                pausedWorkingDays
-                            );
-                    }
-                }
-
-                grievance.totalPausedDurationMs =
-                    (grievance.totalPausedDurationMs || 0) +
-                    (now.getTime() - pausedAt.getTime());
-
-                const latestPause =
-                    grievance.slaPauseHistory[
-                        grievance.slaPauseHistory.length - 1
-                    ];
-
-                if (latestPause && !latestPause.resumedAt) {
-                    latestPause.resumedAt = now;
-                    latestPause.durationMs =
-                        now.getTime() - pausedAt.getTime();
-                }
-
-                grievance.slaPausedAt = null;
-                grievance.isSlaPaused = false;
+            if (!grievance.isSlaPaused || !grievance.slaPausedAt) {
+                return res.status(400).json({
+                    success: false,
+                    message: "SLA pause record is missing"
+                });
             }
+
+            const pausedAt = grievance.slaPausedAt;
+
+            const pausedWorkingMs =
+                await calculateWorkingMilliseconds(
+                    pausedAt,
+                    now
+                );
+
+            // Extend acknowledgement deadline if still pending
+            if (
+                grievance.acknowledgementDeadline &&
+                !grievance.acknowledgementCompletedAt &&
+                pausedWorkingMs > 0
+            ) {
+                grievance.acknowledgementDeadline =
+                    await addWorkingMilliseconds(
+                        grievance.acknowledgementDeadline,
+                        pausedWorkingMs
+                    );
+            }
+
+            // Extend resolution deadline
+            if (
+                grievance.resolutionDeadline &&
+                pausedWorkingMs > 0
+            ) {
+                grievance.resolutionDeadline =
+                    await addWorkingMilliseconds(
+                        grievance.resolutionDeadline,
+                        pausedWorkingMs
+                    );
+            }
+
+            const wallClockDuration =
+                now.getTime() - pausedAt.getTime();
+
+            grievance.totalPausedDurationMs =
+                (grievance.totalPausedDurationMs || 0) +
+                wallClockDuration;
+
+            const latestPause =
+                grievance.slaPauseHistory[
+                    grievance.slaPauseHistory.length - 1
+                ];
+
+            if (latestPause && !latestPause.resumedAt) {
+                latestPause.resumedAt = now;
+                latestPause.durationMs = wallClockDuration;
+            }
+
+            grievance.slaPausedAt = null;
+            grievance.isSlaPaused = false;
         }
 
         // Resolution completed
@@ -523,14 +519,14 @@ const reopenGrievance = async (req, res) => {
         }
 
         const previousStatus = grievance.status;
-        const now = new Date();
+        const now = await getCurrentTime();
 
         grievance.status = "Reopened";
         grievance.resolutionCompletedAt = null;
 
-        // Start a fresh resolution SLA for the reopened grievance.
         const rules = SLA_RULES[grievance.assignedLevel];
 
+        // Start a fresh resolution SLA for reopened grievance
         grievance.resolutionDeadline =
             await calculateSLADeadline(
                 now,
