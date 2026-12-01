@@ -1,4 +1,3 @@
-
 const express = require("express");
 const cors = require("cors");
 const dotenv = require("dotenv");
@@ -10,6 +9,7 @@ const connectDB = require("./config/db");
 
 const authRoutes = require("./routes/authRoutes");
 const grievanceRoutes = require("./routes/grievanceRoutes");
+const notificationRoutes = require("./routes/notificationRoutes");
 
 const {
     protect,
@@ -45,6 +45,7 @@ app.get("/", (req, res) => {
 app.use("/api/grievances", grievanceRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/admin/test-clock", testClockRoutes);
+app.use("/api/notifications", notificationRoutes);
 
 // Profile
 app.get("/api/auth/profile", protect, (req, res) => {

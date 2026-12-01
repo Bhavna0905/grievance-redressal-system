@@ -11,6 +11,7 @@ const {
 } = require("../services/slaService");
 
 const { getCurrentTime } = require("../services/testClockService");
+const { createNotifications } = require("../services/notificationService");
 
 const contractorGrievanceFields =
     "-internalNotes -internalAttachments -__v";
@@ -205,6 +206,14 @@ const submitGrievance = async (req, res) => {
         );
 
         await grievance.save();
+
+        await createNotifications({
+            grievance,
+            recipients: [grievance.submittedBy],
+            event: "GRIEVANCE_SUBMITTED",
+            subject: `Grievance ${grievance.trackingId} submitted`,
+            message: `Your grievance ${grievance.trackingId} has been submitted successfully.`
+        });
 
         return res.status(201).json({
             success: true,
@@ -508,6 +517,17 @@ const updateGrievanceStatus = async (req, res) => {
 
         await grievance.save();
 
+        await createNotifications({
+            grievance,
+            recipients: [
+                grievance.submittedBy,
+                grievance.assignedTo
+            ],
+            event: "STATUS_CHANGED",
+            subject: `Grievance ${grievance.trackingId} status updated`,
+            message: `Grievance status changed from ${previousStatus} to ${status}.${remarks ? ` Remarks: ${remarks}` : ""}`
+        });
+
         return res.status(200).json({
             success: true,
             message: "Grievance status updated successfully",
@@ -728,6 +748,17 @@ const reopenGrievance = async (req, res) => {
         });
 
         await grievance.save();
+
+        await createNotifications({
+            grievance,
+            recipients: [
+                grievance.submittedBy,
+                grievance.assignedTo
+            ],
+            event: "GRIEVANCE_REOPENED",
+            subject: `Grievance ${grievance.trackingId} reopened`,
+            message: `Grievance ${grievance.trackingId} has been reopened by the contractor.`
+        });
 
         return res.status(200).json({
             success: true,

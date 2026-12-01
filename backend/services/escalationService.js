@@ -1,4 +1,3 @@
-
 const Grievance = require("../models/Grievance");
 const User = require("../models/User");
 
@@ -7,6 +6,7 @@ const {
 } = require("./slaService");
 
 const { getCurrentTime } = require("./testClockService");
+const { createNotifications } = require("./notificationService");
 
 const SLA_RULES = {
     L1: { acknowledgementDays: 2, resolutionDays: 7 },
@@ -38,6 +38,30 @@ const getCurrentDeadline = (grievance) => {
     }
 
     return grievance.resolutionDeadline;
+};
+
+// Add outbox notifications without undoing a successful escalation
+const notifyEscalation = async ({
+    grievance,
+    recipients,
+    event,
+    subject,
+    message
+}) => {
+    try {
+        await createNotifications({
+            grievance,
+            recipients,
+            event,
+            subject,
+            message
+        });
+    } catch (error) {
+        console.error(
+            `Notification creation failed for ${grievance.trackingId}:`,
+            error
+        );
+    }
 };
 
 const escalateGrievance = async (grievance, deadline, now) => {
@@ -82,6 +106,17 @@ const escalateGrievance = async (grievance, deadline, now) => {
         );
 
         if (breached) {
+            await notifyEscalation({
+                grievance: breached,
+                recipients: [
+                    breached.submittedBy,
+                    breached.assignedTo
+                ],
+                event: "SLA_BREACHED",
+                subject: `Grievance ${breached.trackingId} SLA breached`,
+                message: `Grievance ${breached.trackingId} has breached its SLA after reaching Level 3.`
+            });
+
             console.log(
                 `${grievance.trackingId}: Marked as Breached`
             );
@@ -164,6 +199,18 @@ const escalateGrievance = async (grievance, deadline, now) => {
     if (!updatedGrievance) {
         return false;
     }
+
+    await notifyEscalation({
+        grievance: updatedGrievance,
+        recipients: [
+            updatedGrievance.submittedBy,
+            previousOfficer,
+            nextOfficer._id
+        ],
+        event: "ESCALATED",
+        subject: `Grievance ${updatedGrievance.trackingId} escalated to ${nextLevel}`,
+        message: `Grievance ${updatedGrievance.trackingId} was automatically escalated from ${currentLevel} to ${nextLevel} because its SLA deadline was breached.`
+    });
 
     console.log(
         `${grievance.trackingId}: ${currentLevel} -> ${nextLevel}`

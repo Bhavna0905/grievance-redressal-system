@@ -48,6 +48,7 @@ function App() {
     const [page, setPage] = useState("dashboard");
     const [form, setForm] = useState(emptyForm);
     const [grievances, setGrievances] = useState([]);
+    const [notifications, setNotifications] = useState([]);
     const [duplicates, setDuplicates] = useState([]);
     const [selectedDuplicate, setSelectedDuplicate] = useState("");
     const [duplicatePending, setDuplicatePending] = useState(false);
@@ -83,6 +84,33 @@ function App() {
         try {
             const data = await apiRequest("/grievances/my-grievances");
             setGrievances(data.grievances || []);
+        } catch (err) {
+            setError(err.message);
+        }
+    };
+
+    const loadNotifications = async () => {
+        try {
+            const data = await apiRequest("/notifications");
+            setNotifications(data.notifications || []);
+        } catch (err) {
+            setError(err.message);
+        }
+    };
+
+    const markNotificationRead = async (notificationId) => {
+        try {
+            await apiRequest(`/notifications/${notificationId}/read`, {
+                method: "PATCH"
+            });
+
+            setNotifications(previous =>
+                previous.map(item =>
+                    item._id === notificationId
+                        ? { ...item, read: true }
+                        : item
+                )
+            );
         } catch (err) {
             setError(err.message);
         }
@@ -151,6 +179,7 @@ function App() {
         setToken("");
         setUser(null);
         setGrievances([]);
+        setNotifications([]);
         setPage("dashboard");
         setMessage("");
         setError("");
@@ -350,6 +379,10 @@ function App() {
         ["Resolved", "Closed"].includes(g.status)
     ).length;
 
+    const unreadNotificationCount = notifications.filter(
+        notification => !notification.read
+    ).length;
+
     return (
         <div className="app-shell">
             <aside className="sidebar">
@@ -393,6 +426,23 @@ function App() {
                     <span>▤</span> My Grievances
                 </button>
 
+                <button
+                    className={`nav-item ${page === "notifications" ? "active" : ""}`}
+                    onClick={() => {
+                        setPage("notifications");
+                        setError("");
+                        setMessage("");
+                        loadNotifications();
+                    }}
+                >
+                    <span>♢</span> Notifications
+                    {unreadNotificationCount > 0 && (
+                        <span className="notification-count">
+                            {unreadNotificationCount}
+                        </span>
+                    )}
+                </button>
+
                 <div className="sidebar-bottom">
                     <div className="profile-mini">
                         <div className="avatar">
@@ -419,7 +469,9 @@ function App() {
                                 ? "Dashboard"
                                 : page === "submit"
                                     ? "Submit Grievance"
-                                    : "My Grievances"}
+                                    : page === "grievances"
+                                        ? "My Grievances"
+                                        : "Notifications"}
                         </h2>
                     </div>
                     <div className="topbar-user">
@@ -697,6 +749,91 @@ function App() {
                             </div>
 
                             <GrievanceTable grievances={grievances} />
+                        </section>
+                    )}
+
+                    {page === "notifications" && (
+                        <section className="panel">
+                            <div className="panel-heading">
+                                <div>
+                                    <h3>Your notifications</h3>
+                                    <p>
+                                        Updates about grievance submissions,
+                                        status changes and escalations
+                                    </p>
+                                </div>
+                                <button
+                                    className="secondary-btn"
+                                    onClick={loadNotifications}
+                                >
+                                    Refresh
+                                </button>
+                            </div>
+
+                            {notifications.length === 0 ? (
+                                <div className="empty-state">
+                                    <div className="empty-icon">♢</div>
+                                    <h3>No notifications yet</h3>
+                                    <p>
+                                        Notifications about your grievances
+                                        will appear here.
+                                    </p>
+                                </div>
+                            ) : (
+                                <div className="notifications-list">
+                                    {notifications.map(notification => (
+                                        <article
+                                            className={`notification-card ${
+                                                notification.read ? "read" : "unread"
+                                            }`}
+                                            key={notification._id}
+                                        >
+                                            <div className="notification-card-top">
+                                                <div>
+                                                    <strong>{notification.subject}</strong>
+                                                    <span className={`notification-status ${
+                                                        notification.read ? "is-read" : "is-unread"
+                                                    }`}>
+                                                        {notification.read ? "Read" : "Unread"}
+                                                    </span>
+                                                </div>
+                                                <small>
+                                                    {new Date(notification.createdAt).toLocaleString("en-IN")}
+                                                </small>
+                                            </div>
+
+                                            <p>{notification.message}</p>
+
+                                            <div className="notification-meta">
+                                                <span>
+                                                    Tracking ID:{" "}
+                                                    <strong>
+                                                        {notification.trackingId ||
+                                                            notification.grievance?.trackingId ||
+                                                            "—"}
+                                                    </strong>
+                                                </span>
+                                                <span>
+                                                    {notification.type === "email"
+                                                        ? "Email outbox"
+                                                        : "In-app"}
+                                                </span>
+                                            </div>
+
+                                            {!notification.read && (
+                                                <button
+                                                    className="text-btn"
+                                                    onClick={() =>
+                                                        markNotificationRead(notification._id)
+                                                    }
+                                                >
+                                                    Mark as read
+                                                </button>
+                                            )}
+                                        </article>
+                                    ))}
+                                </div>
+                            )}
                         </section>
                     )}
                 </div>
