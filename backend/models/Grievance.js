@@ -22,43 +22,22 @@ const internalNoteSchema = new mongoose.Schema({
 
 // Status history and audit trail
 const statusHistorySchema = new mongoose.Schema({
-    fromStatus: {
-        type: String,
-        default: null
-    },
-    toStatus: {
-        type: String,
-        required: true
-    },
+    fromStatus: { type: String, default: null },
+    toStatus: { type: String, required: true },
     changedBy: {
         type: mongoose.Schema.Types.ObjectId,
         ref: "User",
         required: true
     },
-    remarks: {
-        type: String,
-        default: ""
-    },
-    changedAt: {
-        type: Date,
-        default: Date.now
-    }
+    remarks: { type: String, default: "" },
+    changedAt: { type: Date, default: Date.now }
 });
 
 // SLA pause/resume history
 const slaPauseHistorySchema = new mongoose.Schema({
-    pausedAt: {
-        type: Date,
-        required: true
-    },
-    resumedAt: {
-        type: Date,
-        default: null
-    },
-    durationMs: {
-        type: Number,
-        default: 0
-    }
+    pausedAt: { type: Date, required: true },
+    resumedAt: { type: Date, default: null },
+    durationMs: { type: Number, default: 0 }
 });
 
 // Escalation history
@@ -83,14 +62,8 @@ const escalationHistorySchema = new mongoose.Schema({
         ref: "User",
         required: true
     },
-    escalatedAt: {
-        type: Date,
-        default: Date.now
-    },
-    reason: {
-        type: String,
-        default: "SLA deadline breached"
-    }
+    escalatedAt: { type: Date, default: Date.now },
+    reason: { type: String, default: "SLA deadline breached" }
 });
 
 const grievanceSchema = new mongoose.Schema(
@@ -171,6 +144,19 @@ const grievanceSchema = new mongoose.Schema(
             required: true
         },
 
+        // Test-clock submission timestamp
+        submittedAt: {
+            type: Date,
+            default: Date.now
+        },
+
+        // Reference to an earlier similar grievance, if linked
+        duplicateOf: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "Grievance",
+            default: null
+        },
+
         assignedTo: {
             type: mongoose.Schema.Types.ObjectId,
             ref: "User",
@@ -192,21 +178,13 @@ const grievanceSchema = new mongoose.Schema(
             default: ""
         },
 
-        // Private officer/admin notes
-        // Private officer/admin notes
-internalNotes: [internalNoteSchema],
+        internalNotes: [internalNoteSchema],
 
-// Private officer/admin attachments
-internalAttachments: [{
-    type: String
-}],
+        internalAttachments: [{
+            type: String
+        }],
 
-        // Complete status audit trail
         statusHistory: [statusHistorySchema],
-
-        // -------------------------
-        // SLA MANAGEMENT FIELDS
-        // -------------------------
 
         slaStartedAt: {
             type: Date,
@@ -251,10 +229,6 @@ internalAttachments: [{
 
         slaPauseHistory: [slaPauseHistorySchema],
 
-        // -------------------------
-        // ESCALATION MANAGEMENT
-        // -------------------------
-
         escalationCount: {
             type: Number,
             default: 0
@@ -267,7 +241,6 @@ internalAttachments: [{
 
         escalationHistory: [escalationHistorySchema],
 
-        // Prevent repeated escalation for the same deadline
         lastEscalatedDeadline: {
             type: Date,
             default: null

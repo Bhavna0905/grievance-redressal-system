@@ -1,6 +1,8 @@
 
 const Grievance = require("../models/Grievance");
 const User = require("../models/User");
+const path = require("path");
+const fs = require("fs");
 
 const {
     calculateSLADeadline,
@@ -42,7 +44,33 @@ const setSLADeadlines = async (grievance, level, startDate) => {
         );
 };
 
-// 1. Submit grievance
+// Check similarity between two grievance subjects
+const areSubjectsSimilar = (first, second) => {
+    const normalize = (text) =>
+        text
+            .toLowerCase()
+            .replace(/[^a-z0-9\s]/g, " ")
+            .split(/\s+/)
+            .filter(word => word.length > 2);
+
+    const wordsA = [...new Set(normalize(first))];
+    const wordsB = [...new Set(normalize(second))];
+
+    if (!wordsA.length || !wordsB.length) {
+        return false;
+    }
+
+    const commonWords = wordsA.filter(word =>
+        wordsB.includes(word)
+    ).length;
+
+    const similarity =
+        commonWords / Math.max(wordsA.length, wordsB.length);
+
+    return similarity >= 0.6;
+};
+
+// 1. Submit grievance with duplicate detection
 const submitGrievance = async (req, res) => {
     try {
         const {
@@ -53,7 +81,8 @@ const submitGrievance = async (req, res) => {
             attachments,
             packageName,
             claimAmount,
-            relatedReference
+            relatedReference,
+            duplicateOf
         } = req.body;
 
         if (!title || !description || !category) {
@@ -63,8 +92,88 @@ const submitGrievance = async (req, res) => {
             });
         }
 
-        // Use Test Clock time instead of actual server time
         const submittedAt = await getCurrentTime();
+
+        const thirtyDaysAgo = new Date(
+            submittedAt.getTime() - 30 * 24 * 60 * 60 * 1000
+        );
+
+        // Contractor chooses to link an earlier grievance
+        if (duplicateOf) {
+            const earlierGrievance = await Grievance.findOne({
+    _id: duplicateOf,
+    submittedBy: req.user._id,
+    packageName: packageName || "",
+    category,
+    $or: [
+        {
+            submittedAt: {
+                $gte: thirtyDaysAgo,
+                $lte: submittedAt
+            }
+        },
+        {
+            submittedAt: { $exists: false },
+            createdAt: {
+                $gte: thirtyDaysAgo,
+                $lte: submittedAt
+            }
+        }
+    ]
+});
+
+            if (
+                !earlierGrievance ||
+                !areSubjectsSimilar(title, earlierGrievance.title)
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Selected grievance cannot be linked"
+                });
+            }
+        } else {
+            // Find earlier grievances from same contractor,
+            // package and category within 30 days
+            const earlierGrievances = await Grievance.find({
+                        submittedBy: req.user._id,
+                        packageName: packageName || "",
+                        category,
+                        $or: [
+                            {
+                                submittedAt: {
+                                    $gte: thirtyDaysAgo,
+                                    $lte: submittedAt
+                                }
+                            },
+                            {
+                                submittedAt: { $exists: false },
+                                createdAt: {
+                                    $gte: thirtyDaysAgo,
+                                    $lte: submittedAt
+                                }
+                            }
+                        ]
+                    })
+                    .select(
+                        "trackingId title category packageName submittedAt status"
+                    )
+                    .sort({ createdAt: -1 });
+
+            const similarGrievances = earlierGrievances.filter(
+                grievance =>
+                    areSubjectsSimilar(title, grievance.title)
+            );
+
+            if (similarGrievances.length > 0) {
+                return res.status(200).json({
+                    success: true,
+                    duplicateFound: true,
+                    message:
+                        "Similar grievances were found. You can link this grievance to an earlier one.",
+                    duplicates: similarGrievances
+                });
+            }
+        }
 
         const grievance = new Grievance({
             title,
@@ -76,12 +185,16 @@ const submitGrievance = async (req, res) => {
             claimAmount,
             relatedReference,
             submittedBy: req.user._id,
+            submittedAt,
+            duplicateOf: duplicateOf || null,
             status: "Submitted",
             statusHistory: [{
                 fromStatus: null,
                 toStatus: "Submitted",
                 changedBy: req.user._id,
-                remarks: "Grievance submitted"
+                remarks: duplicateOf
+                    ? "Grievance submitted and linked to an earlier grievance"
+                    : "Grievance submitted"
             }]
         });
 
@@ -93,15 +206,18 @@ const submitGrievance = async (req, res) => {
 
         await grievance.save();
 
-        res.status(201).json({
+        return res.status(201).json({
             success: true,
-            message: "Grievance submitted successfully",
+            message: duplicateOf
+                ? "Grievance submitted and linked successfully"
+                : "Grievance submitted successfully",
             grievance
         });
+
     } catch (error) {
         console.error("Submit error:", error);
 
-        res.status(500).json({
+        return res.status(500).json({
             success: false,
             message: "Server error while submitting grievance"
         });
@@ -117,15 +233,16 @@ const getMyGrievances = async (req, res) => {
             .select(contractorGrievanceFields)
             .sort({ createdAt: -1 });
 
-        res.status(200).json({
+        return res.status(200).json({
             success: true,
             count: grievances.length,
             grievances
         });
+
     } catch (error) {
         console.error("Fetch grievances error:", error);
 
-        res.status(500).json({
+        return res.status(500).json({
             success: false,
             message: "Error fetching grievances"
         });
@@ -147,14 +264,15 @@ const getGrievanceByTrackingId = async (req, res) => {
             });
         }
 
-        res.status(200).json({
+        return res.status(200).json({
             success: true,
             grievance
         });
+
     } catch (error) {
         console.error("Tracking error:", error);
 
-        res.status(500).json({
+        return res.status(500).json({
             success: false,
             message: "Error tracking grievance"
         });
@@ -201,7 +319,6 @@ const assignGrievance = async (req, res) => {
         grievance.assignedTo = officer._id;
         grievance.assignedLevel = officer.officerLevel;
 
-        // Preserve the original SLA start time.
         await setSLADeadlines(
             grievance,
             officer.officerLevel,
@@ -217,15 +334,16 @@ const assignGrievance = async (req, res) => {
 
         await grievance.save();
 
-        res.status(200).json({
+        return res.status(200).json({
             success: true,
             message: "Grievance assigned successfully",
             grievance
         });
+
     } catch (error) {
         console.error("Assignment error:", error);
 
-        res.status(500).json({
+        return res.status(500).json({
             success: false,
             message: "Server error while assigning grievance"
         });
@@ -279,21 +397,19 @@ const updateGrievanceStatus = async (req, res) => {
         if (!allowed.includes(status)) {
             return res.status(400).json({
                 success: false,
-                message: `Cannot change status from ${grievance.status} to ${status}`
+                message:
+                    `Cannot change status from ${grievance.status} to ${status}`
             });
         }
 
         const previousStatus = grievance.status;
-
-        // Use simulated time for SLA events
         const now = await getCurrentTime();
 
-        // Acknowledgement completed
         if (status === "Acknowledged") {
             grievance.acknowledgementCompletedAt = now;
         }
 
-        // Pause both SLA clocks when waiting for contractor
+        // Pause SLA clocks
         if (status === "Awaiting Contractor") {
             if (grievance.isSlaPaused) {
                 return res.status(400).json({
@@ -312,7 +428,7 @@ const updateGrievanceStatus = async (req, res) => {
             });
         }
 
-        // Resume both SLA clocks
+        // Resume SLA clocks
         if (
             status === "Under Review" &&
             previousStatus === "Awaiting Contractor"
@@ -332,7 +448,6 @@ const updateGrievanceStatus = async (req, res) => {
                     now
                 );
 
-            // Extend acknowledgement deadline if still pending
             if (
                 grievance.acknowledgementDeadline &&
                 !grievance.acknowledgementCompletedAt &&
@@ -345,7 +460,6 @@ const updateGrievanceStatus = async (req, res) => {
                     );
             }
 
-            // Extend resolution deadline
             if (
                 grievance.resolutionDeadline &&
                 pausedWorkingMs > 0
@@ -378,7 +492,6 @@ const updateGrievanceStatus = async (req, res) => {
             grievance.isSlaPaused = false;
         }
 
-        // Resolution completed
         if (status === "Resolved") {
             grievance.resolutionRemarks = remarks || "";
             grievance.resolutionCompletedAt = now;
@@ -395,15 +508,16 @@ const updateGrievanceStatus = async (req, res) => {
 
         await grievance.save();
 
-        res.status(200).json({
+        return res.status(200).json({
             success: true,
             message: "Grievance status updated successfully",
             grievance
         });
+
     } catch (error) {
         console.error("Status update error:", error);
 
-        res.status(500).json({
+        return res.status(500).json({
             success: false,
             message: "Server error while updating status"
         });
@@ -448,28 +562,25 @@ const addInternalNote = async (req, res) => {
 
         await grievance.save();
 
-        res.status(201).json({
+        return res.status(201).json({
             success: true,
             message: "Internal note added successfully"
         });
+
     } catch (error) {
         console.error("Internal note error:", error);
 
-        res.status(500).json({
+        return res.status(500).json({
             success: false,
             message: "Error adding internal note"
         });
     }
 };
 
-
-const fs = require("fs");
-
-// Securely download an internal attachment
+// 8. Securely download an internal attachment
 const downloadInternalAttachment = async (req, res) => {
     try {
         const { id, attachmentIndex } = req.params;
-
         const index = Number(attachmentIndex);
 
         if (!Number.isInteger(index) || index < 0) {
@@ -488,7 +599,6 @@ const downloadInternalAttachment = async (req, res) => {
             });
         }
 
-        // Only assigned officers and admins can access
         if (
             req.user.role === "officer" &&
             grievance.assignedTo?.toString() !== req.user._id.toString()
@@ -538,8 +648,7 @@ const downloadInternalAttachment = async (req, res) => {
     }
 };
 
-
-// 8. Officer/admin dashboard
+// 9. Officer/admin dashboard
 const getOfficerGrievances = async (req, res) => {
     try {
         const filter = req.user.role === "officer"
@@ -552,22 +661,23 @@ const getOfficerGrievances = async (req, res) => {
             .populate("internalNotes.addedBy", "name officerLevel")
             .sort({ createdAt: -1 });
 
-        res.status(200).json({
+        return res.status(200).json({
             success: true,
             count: grievances.length,
             grievances
         });
+
     } catch (error) {
         console.error("Officer dashboard error:", error);
 
-        res.status(500).json({
+        return res.status(500).json({
             success: false,
             message: "Error fetching officer grievances"
         });
     }
 };
 
-// 9. Contractor reopens grievance
+// 10. Contractor reopens grievance
 const reopenGrievance = async (req, res) => {
     try {
         const grievance = await Grievance.findOne({
@@ -604,7 +714,6 @@ const reopenGrievance = async (req, res) => {
 
         const rules = SLA_RULES[grievance.assignedLevel];
 
-        // Start a fresh resolution SLA for reopened grievance
         grievance.resolutionDeadline =
             await calculateSLADeadline(
                 now,
@@ -620,7 +729,7 @@ const reopenGrievance = async (req, res) => {
 
         await grievance.save();
 
-        res.status(200).json({
+        return res.status(200).json({
             success: true,
             message: "Grievance reopened successfully",
             grievance: {
@@ -629,10 +738,11 @@ const reopenGrievance = async (req, res) => {
                 statusHistory: grievance.statusHistory
             }
         });
+
     } catch (error) {
         console.error("Reopen error:", error);
 
-        res.status(500).json({
+        return res.status(500).json({
             success: false,
             message: "Server error while reopening grievance"
         });
