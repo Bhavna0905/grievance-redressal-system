@@ -18,6 +18,8 @@ const {
     authorize
 } = require("./middleware/authMiddleware");
 
+const grievanceRoutes = require("./routes/grievanceRoutes");
+
 const app = express();
 
 // Global middleware
@@ -36,6 +38,8 @@ app.get("/", (req, res) => {
         message: "Grievance Redressal API is running!"
     });
 });
+
+app.use("/api/grievances", grievanceRoutes);
 
 // Authentication routes
 app.use("/api/auth", authRoutes);
