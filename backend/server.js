@@ -11,6 +11,7 @@ const authRoutes = require("./routes/authRoutes");
 const grievanceRoutes = require("./routes/grievanceRoutes");
 const notificationRoutes = require("./routes/notificationRoutes");
 const dashboardRoutes = require("./routes/dashboardRoutes");
+const routingRoutes = require("./routes/routingRoutes");
 
 const {
     protect,
@@ -48,6 +49,7 @@ app.use("/api/auth", authRoutes);
 app.use("/api/admin/test-clock", testClockRoutes);
 app.use("/api/notifications", notificationRoutes);
 app.use("/api/admin/dashboard", dashboardRoutes);
+app.use("/api/admin/routings", routingRoutes);
 
 // Profile
 app.get("/api/auth/profile", protect, (req, res) => {

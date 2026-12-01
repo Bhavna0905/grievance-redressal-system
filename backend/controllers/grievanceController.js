@@ -12,6 +12,7 @@ const {
 
 const { getCurrentTime } = require("../services/testClockService");
 const { createNotifications } = require("../services/notificationService");
+const Routing = require("../models/Routing");
 
 const contractorGrievanceFields =
     "-internalNotes -internalAttachments -__v";
@@ -94,6 +95,19 @@ const submitGrievance = async (req, res) => {
         }
 
         const submittedAt = await getCurrentTime();
+        
+        // Find routing based on package and category
+        const routing = await Routing.findOne({
+            packageName: (packageName || "").trim(),
+            category
+        });
+
+        if (!routing) {
+            return res.status(400).json({
+                success: false,
+                message: "No routing configuration found for this package and category. Please contact admin."
+            });
+        }
 
         const thirtyDaysAgo = new Date(
             submittedAt.getTime() - 30 * 24 * 60 * 60 * 1000
@@ -176,28 +190,35 @@ const submitGrievance = async (req, res) => {
             }
         }
 
-        const grievance = new Grievance({
-            title,
-            description,
-            category,
-            priority,
-            attachments,
-            packageName,
-            claimAmount,
-            relatedReference,
-            submittedBy: req.user._id,
-            submittedAt,
-            duplicateOf: duplicateOf || null,
-            status: "Submitted",
-            statusHistory: [{
-                fromStatus: null,
-                toStatus: "Submitted",
-                changedBy: req.user._id,
-                remarks: duplicateOf
-                    ? "Grievance submitted and linked to an earlier grievance"
-                    : "Grievance submitted"
-            }]
-        });
+        
+const grievance = new Grievance({
+    title,
+    description,
+    category,
+    priority,
+    attachments,
+    packageName,
+    claimAmount,
+    relatedReference,
+    submittedBy: req.user._id,
+    submittedAt,
+
+    // Assign grievance to the L1 officer from routing table
+    assignedTo: routing.l1Officer,
+    assignedLevel: "L1",
+
+    duplicateOf: duplicateOf || null,
+    status: "Submitted",
+    statusHistory: [{
+        fromStatus: null,
+        toStatus: "Submitted",
+        changedBy: req.user._id,
+        remarks: duplicateOf
+            ? "Grievance submitted and linked to an earlier grievance"
+            : "Grievance submitted"
+    }]
+});
+
 
         await setSLADeadlines(
             grievance,

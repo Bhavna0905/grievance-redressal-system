@@ -49,6 +49,8 @@ function App() {
     const [form, setForm] = useState(emptyForm);
     const [grievances, setGrievances] = useState([]);
     const [notifications, setNotifications] = useState([]);
+    const [dashboardAnalytics, setDashboardAnalytics] = useState(null);
+    const [dashboardLoading, setDashboardLoading] = useState(false);
     const [duplicates, setDuplicates] = useState([]);
     const [selectedDuplicate, setSelectedDuplicate] = useState("");
     const [duplicatePending, setDuplicatePending] = useState(false);
@@ -98,6 +100,18 @@ function App() {
         }
     };
 
+    const loadAdminDashboard = async () => {
+        setDashboardLoading(true);
+        try {
+            const data = await apiRequest("/admin/dashboard");
+            setDashboardAnalytics(data);
+        } catch (err) {
+            setError(err.message);
+        } finally {
+            setDashboardLoading(false);
+        }
+    };
+
     const markNotificationRead = async (notificationId) => {
         try {
             await apiRequest(`/notifications/${notificationId}/read`, {
@@ -117,10 +131,14 @@ function App() {
     };
 
     useEffect(() => {
-        if (token && user?.role === "contractor") {
+        if (!token || !user) return;
+
+        if (user.role === "contractor") {
             loadGrievances();
+        } else if (user.role === "admin") {
+            loadAdminDashboard();
         }
-    }, [token]);
+    }, [token, user?.role]);
 
     const handleAuth = async (e) => {
         e.preventDefault();
@@ -145,12 +163,6 @@ function App() {
                 }
                 return result;
             });
-
-            if (data.user.role !== "contractor") {
-                throw new Error(
-                    "This interface is for contractor accounts only."
-                );
-            }
 
             localStorage.setItem("grievanceToken", data.token);
             localStorage.setItem("grievanceUser", JSON.stringify(data.user));
@@ -180,6 +192,7 @@ function App() {
         setUser(null);
         setGrievances([]);
         setNotifications([]);
+        setDashboardAnalytics(null);
         setPage("dashboard");
         setMessage("");
         setError("");
@@ -273,7 +286,7 @@ function App() {
 
                 <div className="auth-card">
                     <div className="auth-heading">
-                        <span className="eyebrow">CONTRACTOR PORTAL</span>
+                        <span className="eyebrow">GRIEVANCE REDRESSAL PORTAL</span>
                         <h1>
                             {authMode === "login"
                                 ? "Welcome back"
@@ -281,7 +294,7 @@ function App() {
                         </h1>
                         <p>
                             {authMode === "login"
-                                ? "Sign in to manage your grievances."
+                                ? "Sign in to access your grievance workspace."
                                 : "Register to raise and track grievances."}
                         </p>
                     </div>
@@ -390,11 +403,13 @@ function App() {
                     <div className="brand-icon">GR</div>
                     <div>
                         <strong>Grievance Portal</strong>
-                        <small>Contractor Workspace</small>
+                        <small>{user.role === "admin" ? "Admin Workspace" : "Contractor Workspace"}</small>
                     </div>
                 </div>
 
-                <div className="nav-label">WORKSPACE</div>
+                <div className="nav-label">
+                    {user.role === "admin" ? "ADMINISTRATION" : "WORKSPACE"}
+                </div>
 
                 <button
                     className={`nav-item ${page === "dashboard" ? "active" : ""}`}
@@ -402,11 +417,14 @@ function App() {
                         setPage("dashboard");
                         setError("");
                         setMessage("");
+                        if (user.role === "admin") loadAdminDashboard();
                     }}
                 >
                     <span>▦</span> Dashboard
                 </button>
 
+                {user.role === "contractor" && (
+                    <>
                 <button
                     className={`nav-item ${page === "submit" ? "active" : ""}`}
                     onClick={openSubmitPage}
@@ -443,6 +461,9 @@ function App() {
                     )}
                 </button>
 
+                    </>
+                )}
+
                 <div className="sidebar-bottom">
                     <div className="profile-mini">
                         <div className="avatar">
@@ -450,7 +471,7 @@ function App() {
                         </div>
                         <div className="profile-details">
                             <strong>{user.name}</strong>
-                            <small>Contractor</small>
+                            <small>{user.role === "admin" ? "Administrator" : "Contractor"}</small>
                         </div>
                     </div>
 
@@ -463,10 +484,12 @@ function App() {
             <main className="main-area">
                 <header className="topbar">
                     <div>
-                        <span className="topbar-label">CONTRACTOR WORKSPACE</span>
+                        <span className="topbar-label">
+                            {user.role === "admin" ? "ADMIN WORKSPACE" : "CONTRACTOR WORKSPACE"}
+                        </span>
                         <h2>
                             {page === "dashboard"
-                                ? "Dashboard"
+                                ? (user.role === "admin" ? "Dashboard Analytics" : "Dashboard")
                                 : page === "submit"
                                     ? "Submit Grievance"
                                     : page === "grievances"
@@ -484,7 +507,15 @@ function App() {
                     {error && <div className="alert error">{error}</div>}
                     {message && <div className="alert success">{message}</div>}
 
-                    {page === "dashboard" && (
+                    {page === "dashboard" && user.role === "admin" && (
+                        <AdminDashboard
+                            analytics={dashboardAnalytics}
+                            loading={dashboardLoading}
+                            onRefresh={loadAdminDashboard}
+                        />
+                    )}
+
+                    {page === "dashboard" && user.role === "contractor" && (
                         <>
                             <div className="welcome-section">
                                 <div>
@@ -542,7 +573,7 @@ function App() {
                         </>
                     )}
 
-                    {page === "submit" && (
+                    {user.role === "contractor" && page === "submit" && (
                         <section className="panel form-panel">
                             <div className="panel-heading">
                                 <div>
@@ -733,7 +764,7 @@ function App() {
                         </section>
                     )}
 
-                    {page === "grievances" && (
+                    {user.role === "contractor" && page === "grievances" && (
                         <section className="panel">
                             <div className="panel-heading">
                                 <div>
@@ -838,6 +869,219 @@ function App() {
                     )}
                 </div>
             </main>
+        </div>
+    );
+}
+
+
+function AdminDashboard({ analytics, loading, onRefresh }) {
+    if (loading && !analytics) {
+        return <section className="panel"><div className="empty-state"><h3>Loading dashboard analytics...</h3></div></section>;
+    }
+
+    if (!analytics) {
+        return (
+            <section className="panel">
+                <div className="panel-heading">
+                    <div>
+                        <h3>Dashboard analytics unavailable</h3>
+                        <p>Check the admin dashboard API and try again.</p>
+                    </div>
+                    <button className="primary-btn" onClick={onRefresh}>Retry</button>
+                </div>
+            </section>
+        );
+    }
+
+    const summary = analytics.summary || {};
+    const buckets = analytics.ageingBuckets || {};
+    const levelData = analytics.openByLevelAndCategory || {};
+    const officerStats = analytics.breachRatePerOfficer || [];
+    const categories = [...new Set(
+        Object.values(levelData).flatMap(level => Object.keys(level || {}))
+    )];
+
+    const bucketItems = [
+        { key: "0-7", label: "0–7 days" },
+        { key: "8-15", label: "8–15 days" },
+        { key: "16-30", label: "16–30 days" },
+        { key: "over-30", label: "Over 30 days" }
+    ];
+    const maxAgeing = Math.max(1, ...bucketItems.map(item => Number(buckets[item.key] || 0)));
+
+    return (
+        <div className="admin-dashboard">
+            <div className="welcome-section">
+                <div>
+                    <span className="eyebrow">ADMIN OVERVIEW</span>
+                    <h1>Grievance Analytics</h1>
+                    <p>Monitor grievance distribution, ageing and officer performance.</p>
+                </div>
+                <button className="primary-btn" onClick={onRefresh} disabled={loading}>
+                    {loading ? "Refreshing..." : "↻ Refresh data"}
+                </button>
+            </div>
+
+            <div className="stats-grid admin-stats-grid">
+                <div className="stat-card">
+                    <span>Total grievances</span>
+                    <strong>{summary.totalGrievances ?? 0}</strong>
+                    <small>All submitted grievances</small>
+                </div>
+                <div className="stat-card">
+                    <span>Open grievances</span>
+                    <strong>{summary.openGrievances ?? 0}</strong>
+                    <small>Currently in progress</small>
+                </div>
+                <div className="stat-card">
+                    <span>Resolved / closed</span>
+                    <strong>{summary.resolvedOrClosedGrievances ?? 0}</strong>
+                    <small>Completed grievances</small>
+                </div>
+                <div className="stat-card">
+                    <span>Breached grievances</span>
+                    <strong>{summary.breachedGrievances ?? 0}</strong>
+                    <small>Reached Level 3 breach</small>
+                </div>
+                <div className="stat-card">
+                    <span>Average resolution time</span>
+                    <strong>{Number(summary.averageResolutionTimeWorkingDays || 0).toFixed(2)}</strong>
+                    <small>Working days · {summary.resolvedGrievanceSamples || 0} resolved records</small>
+                </div>
+            </div>
+
+            <section className="panel">
+                <div className="panel-heading">
+                    <div>
+                        <h3>Open grievances by level and category</h3>
+                        <p>Current distribution across officer levels</p>
+                    </div>
+                </div>
+                {categories.length === 0 ? (
+                    <div className="empty-state"><h3>No open grievances to display</h3></div>
+                ) : (
+                    <div className="table-wrap">
+                        <table className="analytics-table">
+                            <thead>
+                                <tr>
+                                    <th>Level</th>
+                                    {categories.map(category => <th key={category}>{category}</th>)}
+                                    <th>Total</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {["L1", "L2", "L3", "Unassigned"].map(level => {
+                                    const values = levelData[level] || {};
+                                    const total = Object.values(values).reduce((sum, value) => sum + Number(value || 0), 0);
+                                    return (
+                                        <tr key={level}>
+                                            <td><strong>{level}</strong></td>
+                                            {categories.map(category => (
+                                                <td key={category}>{values[category] || 0}</td>
+                                            ))}
+                                            <td><strong>{total}</strong></td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
+            </section>
+
+            <div className="analytics-two-column">
+                <section className="panel">
+                    <div className="panel-heading">
+                        <div>
+                            <h3>Grievance ageing</h3>
+                            <p>Open grievances by working-day age</p>
+                        </div>
+                    </div>
+                    <div className="ageing-chart">
+                        {bucketItems.map(item => {
+                            const value = Number(buckets[item.key] || 0);
+                            return (
+                                <div className="ageing-row" key={item.key}>
+                                    <div className="ageing-label">
+                                        <span>{item.label}</span>
+                                        <strong>{value}</strong>
+                                    </div>
+                                    <div className="ageing-track">
+                                        <div
+                                            className="ageing-fill"
+                                            style={{ width: `${(value / maxAgeing) * 100}%` }}
+                                        />
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </section>
+
+                <section className="panel">
+                    <div className="panel-heading">
+                        <div>
+                            <h3>Resolution performance</h3>
+                            <p>Average time for completed grievances</p>
+                        </div>
+                    </div>
+                    <div className="resolution-highlight">
+                        <strong>{Number(summary.averageResolutionTimeWorkingDays || 0).toFixed(2)}</strong>
+                        <span>working days</span>
+                    </div>
+                    <p className="analytics-note">
+                        Calculated from {summary.resolvedGrievanceSamples || 0} grievances with a recorded resolution time.
+                    </p>
+                </section>
+            </div>
+
+            <section className="panel">
+                <div className="panel-heading">
+                    <div>
+                        <h3>Breach rate per officer</h3>
+                        <p>Grievances handled and breached for each officer</p>
+                    </div>
+                </div>
+                {officerStats.length === 0 ? (
+                    <div className="empty-state"><h3>No officer records available</h3></div>
+                ) : (
+                    <div className="table-wrap">
+                        <table className="analytics-table">
+                            <thead>
+                                <tr>
+                                    <th>Officer</th>
+                                    <th>Level</th>
+                                    <th>Total handled</th>
+                                    <th>Breached</th>
+                                    <th>Breach rate</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {officerStats.map(officer => (
+                                    <tr key={officer.officerId}>
+                                        <td>
+                                            <strong>{officer.name}</strong>
+                                            <small className="table-subtext">{officer.email}</small>
+                                        </td>
+                                        <td>{officer.level || "—"}</td>
+                                        <td>{officer.totalHandled}</td>
+                                        <td>{officer.breached}</td>
+                                        <td>
+                                            <span className={`rate-pill ${officer.breachRate > 0 ? "rate-warning" : "rate-good"}`}>
+                                                {Number(officer.breachRate || 0).toFixed(2)}%
+                                            </span>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
+            </section>
+
+            <p className="analytics-footnote">
+                Ageing and resolution duration are reported in working days. Dashboard data uses the configured working calendar.
+            </p>
         </div>
     );
 }

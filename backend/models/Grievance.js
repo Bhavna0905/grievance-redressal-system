@@ -85,6 +85,7 @@ const grievanceSchema = new mongoose.Schema(
             trim: true
         },
 
+        
         category: {
             type: String,
             required: true,
@@ -98,6 +99,7 @@ const grievanceSchema = new mongoose.Schema(
                 "Other"
             ]
         },
+
 
         packageName: {
             type: String,
