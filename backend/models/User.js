@@ -31,6 +31,16 @@ const userSchema = new mongoose.Schema(
             default: "contractor"
         },
 
+        // Officer hierarchy: L1, L2, L3
+        officerLevel: {
+            type: String,
+            enum: ["L1", "L2", "L3"],
+            default: null,
+            required: function () {
+                return this.role === "officer";
+            }
+        },
+
         phone: {
             type: String,
             trim: true

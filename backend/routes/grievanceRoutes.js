@@ -5,18 +5,72 @@ const router = express.Router();
 const {
     submitGrievance,
     getMyGrievances,
-    getGrievanceByTrackingId
+    getGrievanceByTrackingId,
+    assignGrievance,
+    updateGrievanceStatus,
+    addInternalNote,
+    getOfficerGrievances,
+    reopenGrievance
 } = require("../controllers/grievanceController");
 
-const { protect } = require("../middleware/authMiddleware");
+const { protect, authorize } = require("../middleware/authMiddleware");
 
-// Submit grievance
-router.post("/submit", protect, submitGrievance);
+// Contractor routes
+router.post(
+    "/submit",
+    protect,
+    authorize("contractor"),
+    submitGrievance
+);
 
-// Get all grievances of logged-in contractor
-router.get("/my-grievances", protect, getMyGrievances);
+router.get(
+    "/my-grievances",
+    protect,
+    authorize("contractor"),
+    getMyGrievances
+);
 
-// Track grievance using tracking ID
-router.get("/track/:trackingId", protect, getGrievanceByTrackingId);
+router.get(
+    "/track/:trackingId",
+    protect,
+    authorize("contractor"),
+    getGrievanceByTrackingId
+);
+
+router.patch(
+    "/:id/reopen",
+    protect,
+    authorize("contractor"),
+    reopenGrievance
+);
+
+// Officer and admin routes
+router.get(
+    "/officer",
+    protect,
+    authorize("officer", "admin"),
+    getOfficerGrievances
+);
+
+router.patch(
+    "/:id/assign",
+    protect,
+    authorize("admin"),
+    assignGrievance
+);
+
+router.patch(
+    "/:id/status",
+    protect,
+    authorize("officer", "admin"),
+    updateGrievanceStatus
+);
+
+router.post(
+    "/:id/notes",
+    protect,
+    authorize("officer", "admin"),
+    addInternalNote
+);
 
 module.exports = router;

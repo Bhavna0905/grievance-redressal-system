@@ -2,6 +2,49 @@
 const mongoose = require("mongoose");
 const crypto = require("crypto");
 
+// Internal note schema
+const internalNoteSchema = new mongoose.Schema({
+    message: {
+        type: String,
+        required: true,
+        trim: true
+    },
+    addedBy: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "User",
+        required: true
+    },
+    createdAt: {
+        type: Date,
+        default: Date.now
+    }
+});
+
+// Status history schema
+const statusHistorySchema = new mongoose.Schema({
+    fromStatus: {
+        type: String,
+        default: null
+    },
+    toStatus: {
+        type: String,
+        required: true
+    },
+    changedBy: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "User",
+        required: true
+    },
+    remarks: {
+        type: String,
+        default: ""
+    },
+    changedAt: {
+        type: Date,
+        default: Date.now
+    }
+});
+
 const grievanceSchema = new mongoose.Schema(
     {
         trackingId: {
@@ -22,17 +65,37 @@ const grievanceSchema = new mongoose.Schema(
             trim: true
         },
 
+        // Categories based on contractor grievances
         category: {
             type: String,
             required: true,
             enum: [
-                "Road",
-                "Water",
-                "Electricity",
-                "Sanitation",
-                "Infrastructure",
+                "Payment Delay",
+                "RFI/Inspection Delay",
+                "Drawing Approval Delay",
+                "Land/Site Hindrance",
+                "Utility Shifting",
+                "Extension of Time",
                 "Other"
             ]
+        },
+
+        packageName: {
+            type: String,
+            trim: true,
+            default: ""
+        },
+
+        claimAmount: {
+            type: Number,
+            min: 0,
+            default: null
+        },
+
+        relatedReference: {
+            type: String,
+            trim: true,
+            default: ""
         },
 
         priority: {
@@ -41,15 +104,19 @@ const grievanceSchema = new mongoose.Schema(
             default: "Medium"
         },
 
+        // Complete grievance workflow
         status: {
             type: String,
             enum: [
-                "Pending",
-                "In Progress",
+                "Submitted",
+                "Acknowledged",
+                "Under Review",
+                "Awaiting Contractor",
                 "Resolved",
-                "Rejected"
+                "Closed",
+                "Reopened"
             ],
-            default: "Pending"
+            default: "Submitted"
         },
 
         submittedBy: {
@@ -64,6 +131,12 @@ const grievanceSchema = new mongoose.Schema(
             default: null
         },
 
+        assignedLevel: {
+            type: String,
+            enum: ["L1", "L2", "L3"],
+            default: null
+        },
+
         attachments: [{
             type: String
         }],
@@ -71,7 +144,13 @@ const grievanceSchema = new mongoose.Schema(
         resolutionRemarks: {
             type: String,
             default: ""
-        }
+        },
+
+        // Only officers/admin should access these notes
+        internalNotes: [internalNoteSchema],
+
+        // Record every status change
+        statusHistory: [statusHistorySchema]
     },
     {
         timestamps: true
@@ -86,7 +165,4 @@ grievanceSchema.pre("validate", function () {
     }
 });
 
-module.exports = mongoose.model(
-    "Grievance",
-    grievanceSchema
-);
+module.exports = mongoose.model("Grievance", grievanceSchema);
