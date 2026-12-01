@@ -24,6 +24,14 @@ const emptyForm = {
     priority: "Medium"
 };
 
+const emptyRoutingForm = {
+    packageName: "",
+    category: "",
+    l1Officer: "",
+    l2Officer: "",
+    l3Officer: ""
+};
+
 function App() {
     const [token, setToken] = useState(
         localStorage.getItem("grievanceToken") || ""
@@ -51,6 +59,10 @@ function App() {
     const [notifications, setNotifications] = useState([]);
     const [dashboardAnalytics, setDashboardAnalytics] = useState(null);
     const [dashboardLoading, setDashboardLoading] = useState(false);
+    const [routings, setRoutings] = useState([]);
+    const [officers, setOfficers] = useState([]);
+    const [routingForm, setRoutingForm] = useState(emptyRoutingForm);
+    const [routingLoading, setRoutingLoading] = useState(false);
     const [duplicates, setDuplicates] = useState([]);
     const [selectedDuplicate, setSelectedDuplicate] = useState("");
     const [duplicatePending, setDuplicatePending] = useState(false);
@@ -110,6 +122,56 @@ function App() {
         } finally {
             setDashboardLoading(false);
         }
+    };
+
+    const loadRoutingData = async () => {
+        setRoutingLoading(true);
+        setError("");
+        try {
+            const [routingData, officerData] = await Promise.all([
+                apiRequest("/admin/routings"),
+                apiRequest("/admin/routings/officers")
+            ]);
+            setRoutings(routingData.routings || []);
+            setOfficers(officerData.officers || []);
+        } catch (err) {
+            setError(err.message);
+        } finally {
+            setRoutingLoading(false);
+        }
+    };
+
+    const saveRouting = async (e) => {
+        e.preventDefault();
+        setRoutingLoading(true);
+        setError("");
+        setMessage("");
+        try {
+            const data = await apiRequest("/admin/routings", {
+                method: "POST",
+                body: JSON.stringify(routingForm)
+            });
+            setMessage(data.message || "Routing saved successfully");
+            setRoutingForm(emptyRoutingForm);
+            await loadRoutingData();
+        } catch (err) {
+            setError(err.message);
+        } finally {
+            setRoutingLoading(false);
+        }
+    };
+
+    const editRouting = (routing) => {
+        setRoutingForm({
+            packageName: routing.packageName || "",
+            category: routing.category || "",
+            l1Officer: routing.l1Officer?._id || "",
+            l2Officer: routing.l2Officer?._id || "",
+            l3Officer: routing.l3Officer?._id || ""
+        });
+        setError("");
+        setMessage("Edit the officer assignments and save to update this routing.");
+        window.scrollTo({ top: 0, behavior: "smooth" });
     };
 
     const markNotificationRead = async (notificationId) => {
@@ -423,6 +485,20 @@ function App() {
                     <span>▦</span> Dashboard
                 </button>
 
+                {user.role === "admin" && (
+                    <button
+                        className={`nav-item ${page === "routing" ? "active" : ""}`}
+                        onClick={() => {
+                            setPage("routing");
+                            setError("");
+                            setMessage("");
+                            loadRoutingData();
+                        }}
+                    >
+                        <span>⇄</span> Routing Management
+                    </button>
+                )}
+
                 {user.role === "contractor" && (
                     <>
                 <button
@@ -494,7 +570,9 @@ function App() {
                                     ? "Submit Grievance"
                                     : page === "grievances"
                                         ? "My Grievances"
-                                        : "Notifications"}
+                                        : page === "routing"
+                                            ? "Routing Management"
+                                            : "Notifications"}
                         </h2>
                     </div>
                     <div className="topbar-user">
@@ -781,6 +859,164 @@ function App() {
 
                             <GrievanceTable grievances={grievances} />
                         </section>
+                    )}
+
+                    {user.role === "admin" && page === "routing" && (
+                        <div className="admin-dashboard">
+                            <div className="welcome-section">
+                                <div>
+                                    <span className="eyebrow">ADMINISTRATION</span>
+                                    <h1>Routing Management</h1>
+                                    <p>Configure the L1, L2 and L3 officers for each package and grievance category.</p>
+                                </div>
+                                <button
+                                    className="secondary-btn"
+                                    onClick={() => {
+                                        setRoutingForm(emptyRoutingForm);
+                                        setMessage("");
+                                        setError("");
+                                    }}
+                                >
+                                    Clear form
+                                </button>
+                            </div>
+
+                            <section className="panel form-panel">
+                                <div className="panel-heading">
+                                    <div>
+                                        <h3>Create or update routing</h3>
+                                        <p>Changes apply to new grievances only. Existing grievances keep their assigned officer.</p>
+                                    </div>
+                                </div>
+
+                                <form onSubmit={saveRouting}>
+                                    <div className="form-grid">
+                                        <div className="field">
+                                            <label>Package name *</label>
+                                            <input
+                                                required
+                                                value={routingForm.packageName}
+                                                onChange={e => setRoutingForm(previous => ({
+                                                    ...previous,
+                                                    packageName: e.target.value
+                                                }))}
+                                                placeholder="Enter exact package name"
+                                            />
+                                        </div>
+
+                                        <div className="field">
+                                            <label>Grievance category *</label>
+                                            <select
+                                                required
+                                                value={routingForm.category}
+                                                onChange={e => setRoutingForm(previous => ({
+                                                    ...previous,
+                                                    category: e.target.value
+                                                }))}
+                                            >
+                                                <option value="">Select category</option>
+                                                {CATEGORIES.map(category => (
+                                                    <option key={category} value={category}>{category}</option>
+                                                ))}
+                                            </select>
+                                        </div>
+
+                                        {[
+                                            ["L1 Officer *", "l1Officer", "L1"],
+                                            ["L2 Officer *", "l2Officer", "L2"],
+                                            ["L3 Officer *", "l3Officer", "L3"]
+                                        ].map(([label, fieldName, level]) => (
+                                            <div className="field" key={fieldName}>
+                                                <label>{label}</label>
+                                                <select
+                                                    required
+                                                    value={routingForm[fieldName]}
+                                                    onChange={e => setRoutingForm(previous => ({
+                                                        ...previous,
+                                                        [fieldName]: e.target.value
+                                                    }))}
+                                                >
+                                                    <option value="">Select {level} officer</option>
+                                                    {officers
+                                                        .filter(officer => officer.officerLevel === level)
+                                                        .map(officer => (
+                                                            <option key={officer._id} value={officer._id}>
+                                                                {officer.name} ({officer.email})
+                                                            </option>
+                                                        ))}
+                                                </select>
+                                            </div>
+                                        ))}
+                                    </div>
+
+                                    <div className="form-actions">
+                                        <button
+                                            type="button"
+                                            className="secondary-btn"
+                                            onClick={() => setRoutingForm(emptyRoutingForm)}
+                                        >
+                                            Reset
+                                        </button>
+                                        <button className="primary-btn" disabled={routingLoading}>
+                                            {routingLoading ? "Saving..." : "Save routing"}
+                                        </button>
+                                    </div>
+                                </form>
+                            </section>
+
+                            <section className="panel">
+                                <div className="panel-heading">
+                                    <div>
+                                        <h3>Configured routing entries</h3>
+                                        <p>{routings.length} package/category mappings</p>
+                                    </div>
+                                    <button className="secondary-btn" onClick={loadRoutingData} disabled={routingLoading}>
+                                        Refresh
+                                    </button>
+                                </div>
+
+                                {routingLoading && routings.length === 0 ? (
+                                    <div className="empty-state"><h3>Loading routing entries...</h3></div>
+                                ) : routings.length === 0 ? (
+                                    <div className="empty-state"><h3>No routing entries configured</h3><p>Create the first package and category mapping above.</p></div>
+                                ) : (
+                                    <div className="table-wrap">
+                                        <table className="analytics-table">
+                                            <thead>
+                                                <tr>
+                                                    <th>Package</th>
+                                                    <th>Category</th>
+                                                    <th>L1 Officer</th>
+                                                    <th>L2 Officer</th>
+                                                    <th>L3 Officer</th>
+                                                    <th>Action</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {routings.map(routing => (
+                                                    <tr key={routing._id}>
+                                                        <td><strong>{routing.packageName}</strong></td>
+                                                        <td>{routing.category}</td>
+                                                        <td>{routing.l1Officer?.name || "—"}</td>
+                                                        <td>{routing.l2Officer?.name || "—"}</td>
+                                                        <td>{routing.l3Officer?.name || "—"}</td>
+                                                        <td>
+                                                            <button
+                                                                type="button"
+                                                                className="text-btn"
+                                                                onClick={() => editRouting(routing)}
+                                                            >
+                                                                Edit
+                                                            </button>
+                                                        </td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                )}
+                            </section>
+                        </div>
                     )}
 
                     {page === "notifications" && (
