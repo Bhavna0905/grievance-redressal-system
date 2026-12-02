@@ -25,10 +25,10 @@ const statusHistorySchema = new mongoose.Schema({
     fromStatus: { type: String, default: null },
     toStatus: { type: String, required: true },
     changedBy: {
-        type: mongoose.Schema.Types.ObjectId,
-        ref: "User",
-        required: true
-    },
+    type: mongoose.Schema.Types.ObjectId,
+    ref: "User",
+    default: null
+},
     remarks: { type: String, default: "" },
     changedAt: { type: Date, default: Date.now }
 });

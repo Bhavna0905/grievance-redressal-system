@@ -3,7 +3,9 @@ const Grievance = require("../models/Grievance");
 const User = require("../models/User");
 
 const {
-    calculateSLADeadline
+    calculateSLADeadline,
+    calculateWorkingMilliseconds,
+    WORKING_MS_PER_DAY
 } = require("./slaService");
 
 const { getCurrentTime } = require("./testClockService");
@@ -277,10 +279,90 @@ const escalateGrievance = async (grievance, deadline, now) => {
     return true;
 };
 
+
+const autoCloseResolvedGrievances = async (now) => {
+    try {
+        const resolvedGrievances = await Grievance.find({
+            status: "Resolved",
+            resolutionCompletedAt: { $ne: null }
+        });
+
+        for (const grievance of resolvedGrievances) {
+            const workingTimeElapsed =
+                await calculateWorkingMilliseconds(
+                    grievance.resolutionCompletedAt,
+                    now
+                );
+
+            if (workingTimeElapsed < 10 * WORKING_MS_PER_DAY) {
+                continue;
+            }
+
+            // Atomic update prevents duplicate automatic closure
+            const closedGrievance = await Grievance.findOneAndUpdate(
+                {
+                    _id: grievance._id,
+                    status: "Resolved",
+                    resolutionCompletedAt: grievance.resolutionCompletedAt
+                },
+                {
+                    $set: {
+                        status: "Closed"
+                    },
+                    $push: {
+                        statusHistory: {
+                            fromStatus: "Resolved",
+                            toStatus: "Closed",
+                            changedBy: null,
+                            changedAt: now,
+                            remarks: "Automatically closed after 10 working days without contractor response"
+                        }
+                    }
+                },
+                { new: true, runValidators: true }
+            );
+
+            if (!closedGrievance) {
+                continue;
+            }
+
+            await logEscalationAudit({
+                grievance: closedGrievance,
+                performedBy: null,
+                action: "AUTO_CLOSED",
+                field: "status",
+                oldValue: "Resolved",
+                newValue: "Closed"
+            });
+
+            await notifyEscalation({
+                grievance: closedGrievance,
+                recipients: [
+                    closedGrievance.submittedBy,
+                    closedGrievance.assignedTo
+                ].filter(Boolean),
+                event: "STATUS_CHANGED",
+                subject: `Grievance ${closedGrievance.trackingId} automatically closed`,
+                message: `Grievance ${closedGrievance.trackingId} was automatically closed after 10 working days without a contractor response.`
+            });
+
+            console.log(
+                `${closedGrievance.trackingId}: Automatically closed`
+            );
+        }
+    } catch (error) {
+        console.error("Automatic closure check failed:", error);
+    }
+};
+
+
 const checkEscalations = async () => {
     try {
         // Use Test Clock instead of actual server time
         const now = await getCurrentTime();
+
+                // Automatically close resolved grievances after 10 working days
+        await autoCloseResolvedGrievances(now);
 
         const grievances = await Grievance.find({
             assignedTo: { $ne: null },
@@ -307,5 +389,6 @@ module.exports = {
     findOfficer,
     getCurrentDeadline,
     escalateGrievance,
+    autoCloseResolvedGrievances,
     checkEscalations
 };

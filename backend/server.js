@@ -8,6 +8,7 @@ dotenv.config();
 const connectDB = require("./config/db");
 
 const authRoutes = require("./routes/authRoutes");
+const holidayRoutes = require("./routes/holidayRoutes");
 const grievanceRoutes = require("./routes/grievanceRoutes");
 const notificationRoutes = require("./routes/notificationRoutes");
 const dashboardRoutes = require("./routes/dashboardRoutes");
@@ -52,6 +53,7 @@ app.use("/api/notifications", notificationRoutes);
 app.use("/api/admin/dashboard", dashboardRoutes);
 app.use("/api/admin/routings", routingRoutes);
 app.use("/api/admin/audit-logs", auditRoutes);
+app.use("/api/admin/holidays", holidayRoutes);
 
 // Profile
 app.get("/api/auth/profile", protect, (req, res) => {

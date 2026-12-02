@@ -63,6 +63,15 @@ function App() {
     const [dashboardAnalytics, setDashboardAnalytics] = useState(null);
     const [dashboardLoading, setDashboardLoading] = useState(false);
     const [routings, setRoutings] = useState([]);
+    const [holidays, setHolidays] = useState([]);
+
+const [holidayForm, setHolidayForm] = useState({
+    name: "",
+    date: "",
+    description: ""
+});
+
+const [holidayLoading, setHolidayLoading] = useState(false);
     const [officers, setOfficers] = useState([]);
     const [routingForm, setRoutingForm] = useState(emptyRoutingForm);
     const [routingLoading, setRoutingLoading] = useState(false);
@@ -172,6 +181,65 @@ function App() {
             setRoutingLoading(false);
         }
     };
+
+
+const loadHolidays = async () => {
+    setHolidayLoading(true);
+
+    try {
+        const data = await apiRequest("/admin/holidays");
+        setHolidays(data.holidays || []);
+    } catch (err) {
+        setError(err.message);
+    } finally {
+        setHolidayLoading(false);
+    }
+};
+
+const addHoliday = async (e) => {
+    e.preventDefault();
+    setError("");
+    setMessage("");
+
+    try {
+        const data = await apiRequest("/admin/holidays", {
+            method: "POST",
+            body: JSON.stringify(holidayForm)
+        });
+
+        setMessage(data.message || "Holiday added successfully");
+
+        setHolidayForm({
+            name: "",
+            date: "",
+            description: ""
+        });
+
+        await loadHolidays();
+    } catch (err) {
+        setError(err.message);
+    }
+};
+
+const toggleHoliday = async (holiday) => {
+    setError("");
+    setMessage("");
+
+    try {
+        const data = await apiRequest(`/admin/holidays/${holiday._id}`, {
+            method: "PATCH",
+            body: JSON.stringify({
+                isActive: !holiday.isActive
+            })
+        });
+
+        setMessage(data.message || "Holiday updated successfully");
+        await loadHolidays();
+    } catch (err) {
+        setError(err.message);
+    }
+};
+
 
     const saveRouting = async (e) => {
         e.preventDefault();
@@ -587,18 +655,32 @@ const reopenContractorGrievance = async (grievanceId) => {
                 </button>
 
                 {user.role === "admin" && (
-                    <button
-                        className={`nav-item ${page === "routing" ? "active" : ""}`}
-                        onClick={() => {
-                            setPage("routing");
-                            setError("");
-                            setMessage("");
-                            loadRoutingData();
-                        }}
-                    >
-                        <span>⇄</span> Routing Management
-                    </button>
-                )}
+    <button
+        className={`nav-item ${page === "routing" ? "active" : ""}`}
+        onClick={() => {
+            setPage("routing");
+            setError("");
+            setMessage("");
+            loadRoutingData();
+        }}
+    >
+        <span>⇄</span> Routing Management
+    </button>
+)}
+
+{user.role === "admin" && (
+    <button
+        className={`nav-item ${page === "holidays" ? "active" : ""}`}
+        onClick={() => {
+            setPage("holidays");
+            setError("");
+            setMessage("");
+            loadHolidays();
+        }}
+    >
+        <span>▦</span> Holiday Management
+    </button>
+)}
 
                 {user.role === "officer" && (
     <button
@@ -690,14 +772,16 @@ const reopenContractorGrievance = async (grievanceId) => {
                         </span>
                         <h2>
                             {page === "dashboard"
-                                ? (user.role === "admin" ? "Dashboard Analytics" : "Dashboard")
-                                : page === "submit"
-                                    ? "Submit Grievance"
-                                    : page === "grievances"
-                                        ? "My Grievances"
-                                        : page === "routing"
-                                            ? "Routing Management"
-                                            : "Notifications"}
+    ? (user.role === "admin" ? "Dashboard Analytics" : "Dashboard")
+    : page === "submit"
+        ? "Submit Grievance"
+        : page === "grievances"
+            ? "My Grievances"
+            : page === "routing"
+                ? "Routing Management"
+                : page === "holidays"
+                    ? "Holiday Management"
+                    : "Notifications"}
                         </h2>
                     </div>
                     <div className="topbar-user">
@@ -1255,7 +1339,170 @@ const reopenContractorGrievance = async (grievanceId) => {
                         </div>
                     )}
                     
-                    
+{user.role === "admin" && page === "holidays" && (
+    <div className="admin-dashboard">
+        <div className="welcome-section">
+            <div>
+                <span className="eyebrow">ADMINISTRATION</span>
+                <h1>Holiday Management</h1>
+                <p>Manage holidays excluded from the working-hour SLA calendar.</p>
+            </div>
+
+            <button
+                className="secondary-btn"
+                onClick={loadHolidays}
+                disabled={holidayLoading}
+            >
+                {holidayLoading ? "Refreshing..." : "Refresh"}
+            </button>
+        </div>
+
+        <section className="panel form-panel">
+            <div className="panel-heading">
+                <div>
+                    <h3>Add a holiday</h3>
+                    <p>Active holidays will be excluded from SLA calculations.</p>
+                </div>
+            </div>
+
+            <form onSubmit={addHoliday}>
+                <div className="form-grid">
+                    <div className="field">
+                        <label>Holiday name *</label>
+                        <input
+                            required
+                            value={holidayForm.name}
+                            onChange={e => setHolidayForm(previous => ({
+                                ...previous,
+                                name: e.target.value
+                            }))}
+                            placeholder="e.g. Republic Day"
+                        />
+                    </div>
+
+                    <div className="field">
+                        <label>Holiday date *</label>
+                        <input
+                            type="date"
+                            required
+                            value={holidayForm.date}
+                            onChange={e => setHolidayForm(previous => ({
+                                ...previous,
+                                date: e.target.value
+                            }))}
+                        />
+                    </div>
+
+                    <div className="field full">
+                        <label>Description (optional)</label>
+                        <input
+                            value={holidayForm.description}
+                            onChange={e => setHolidayForm(previous => ({
+                                ...previous,
+                                description: e.target.value
+                            }))}
+                            placeholder="Enter holiday description"
+                        />
+                    </div>
+                </div>
+
+                <div className="form-actions">
+                    <button
+                        type="button"
+                        className="secondary-btn"
+                        onClick={() => setHolidayForm({
+                            name: "",
+                            date: "",
+                            description: ""
+                        })}
+                    >
+                        Reset
+                    </button>
+
+                    <button
+                        className="primary-btn"
+                        disabled={holidayLoading}
+                    >
+                        Add Holiday
+                    </button>
+                </div>
+            </form>
+        </section>
+
+        <section className="panel">
+            <div className="panel-heading">
+                <div>
+                    <h3>Configured holidays</h3>
+                    <p>{holidays.length} holidays configured</p>
+                </div>
+            </div>
+
+            {holidayLoading && holidays.length === 0 ? (
+                <div className="empty-state">
+                    <h3>Loading holidays...</h3>
+                </div>
+            ) : holidays.length === 0 ? (
+                <div className="empty-state">
+                    <h3>No holidays added yet</h3>
+                    <p>Add a holiday using the form above.</p>
+                </div>
+            ) : (
+                <div className="table-wrap">
+                    <table className="analytics-table">
+                        <thead>
+                            <tr>
+                                <th>Holiday</th>
+                                <th>Date</th>
+                                <th>Description</th>
+                                <th>Status</th>
+                                <th>Action</th>
+                            </tr>
+                        </thead>
+
+                        <tbody>
+                            {holidays.map(holiday => (
+                                <tr key={holiday._id}>
+                                    <td>
+                                        <strong>{holiday.name}</strong>
+                                    </td>
+
+                                    <td>
+                                        {new Date(holiday.date).toLocaleDateString(
+                                            "en-IN",
+                                            { timeZone: "Asia/Kolkata" }
+                                        )}
+                                    </td>
+
+                                    <td>{holiday.description || "—"}</td>
+
+                                    <td>
+                                        <span className={`status-badge ${
+                                            holiday.isActive ? "resolved" : "closed"
+                                        }`}>
+                                            {holiday.isActive ? "Active" : "Inactive"}
+                                        </span>
+                                    </td>
+
+                                    <td>
+                                        <button
+                                            type="button"
+                                            className="text-btn"
+                                            onClick={() => toggleHoliday(holiday)}
+                                        >
+                                            {holiday.isActive ? "Deactivate" : "Activate"}
+                                        </button>
+                                    </td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            )}
+        </section>
+    </div>
+)}
+
+
 {page === "officer-grievances" && user.role === "officer" && (
     <section className="panel">
         <div className="panel-heading">
