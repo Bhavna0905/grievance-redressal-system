@@ -59,6 +59,10 @@ function App() {
     const [selectedGrievance, setSelectedGrievance] = useState(null);
     const [detailLoading, setDetailLoading] = useState(false);
     const [officerGrievances, setOfficerGrievances] = useState([]);
+    const [selectedOfficerGrievance, setSelectedOfficerGrievance] = useState(null);
+    const [internalNote, setInternalNote] = useState("");
+    const [internalFile, setInternalFile] = useState(null);
+    const [internalLoading, setInternalLoading] = useState(false);
     const [notifications, setNotifications] = useState([]);
     const [dashboardAnalytics, setDashboardAnalytics] = useState(null);
     const [dashboardLoading, setDashboardLoading] = useState(false);
@@ -139,6 +143,122 @@ const [holidayLoading, setHolidayLoading] = useState(false);
     try {
         const data = await apiRequest("/grievances/officer");
         setOfficerGrievances(data.grievances || []);
+    } catch (err) {
+        setError(err.message);
+    }
+};
+
+const addOfficerInternalNote = async (grievanceId) => {
+    if (!internalNote.trim()) {
+        setError("Please enter an internal note");
+        return;
+    }
+
+    setInternalLoading(true);
+    setError("");
+    setMessage("");
+
+    try {
+        const data = await apiRequest(`/grievances/${grievanceId}/notes`, {
+            method: "POST",
+            body: JSON.stringify({ message: internalNote })
+        });
+
+        setMessage(data.message || "Internal note added successfully");
+        setInternalNote("");
+
+        await loadOfficerGrievances();
+
+        const updated = await apiRequest("/grievances/officer");
+        const grievance = updated.grievances.find(
+            item => item._id === grievanceId
+        );
+
+        setSelectedOfficerGrievance(grievance || null);
+
+    } catch (err) {
+        setError(err.message);
+    } finally {
+        setInternalLoading(false);
+    }
+};
+
+const uploadOfficerInternalAttachment = async (grievanceId) => {
+    if (!internalFile) {
+        setError("Please select a file first");
+        return;
+    }
+
+    setInternalLoading(true);
+    setError("");
+    setMessage("");
+
+    try {
+        const formData = new FormData();
+        formData.append("attachment", internalFile);
+
+        const response = await fetch(
+            `${API}/grievances/${grievanceId}/internal-attachments`,
+            {
+                method: "POST",
+                headers: {
+                    Authorization: `Bearer ${token}`
+                },
+                body: formData
+            }
+        );
+
+        const data = await response.json();
+
+        if (!response.ok) {
+            throw new Error(data.message || "Upload failed");
+        }
+
+        setMessage(data.message || "Attachment uploaded successfully");
+        setInternalFile(null);
+
+        await loadOfficerGrievances();
+
+        const updated = await apiRequest("/grievances/officer");
+        const grievance = updated.grievances.find(
+            item => item._id === grievanceId
+        );
+
+        setSelectedOfficerGrievance(grievance || null);
+
+    } catch (err) {
+        setError(err.message);
+    } finally {
+        setInternalLoading(false);
+    }
+};
+
+const downloadOfficerInternalAttachment = async (grievanceId, index) => {
+    try {
+        const response = await fetch(
+            `${API}/grievances/${grievanceId}/internal-attachments/${index}`,
+            {
+                headers: {
+                    Authorization: `Bearer ${token}`
+                }
+            }
+        );
+
+        if (!response.ok) {
+            throw new Error("Unable to download attachment");
+        }
+
+        const blob = await response.blob();
+        const url = window.URL.createObjectURL(blob);
+        const link = document.createElement("a");
+
+        link.href = url;
+        link.download = `internal-attachment-${index + 1}`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+
+        window.URL.revokeObjectURL(url);
     } catch (err) {
         setError(err.message);
     }
@@ -855,7 +975,13 @@ const reopenContractorGrievance = async (grievanceId) => {
                                     </button>
                                 </div>
 
-                                <GrievanceTable grievances={grievances.slice(0, 5)} />
+                                <GrievanceTable
+    grievances={grievances.slice(0, 5)}
+    onOpen={(trackingId) => {
+        setPage("grievances");
+        openGrievanceDetails(trackingId);
+    }}
+/>
                             </section>
                         </>
                     )}
@@ -1503,76 +1629,279 @@ const reopenContractorGrievance = async (grievanceId) => {
 )}
 
 
+
 {page === "officer-grievances" && user.role === "officer" && (
     <section className="panel">
-        <div className="panel-heading">
-            <div>
-                <h3>My Assigned Grievances</h3>
-                <p>Review and manage grievances assigned to you.</p>
-            </div>
+        {selectedOfficerGrievance ? (
+            <>
+                <div className="panel-heading">
+                    <div>
+                        <h3>Grievance Details</h3>
+                        <p>{selectedOfficerGrievance.trackingId}</p>
+                    </div>
+                    <button
+                        className="secondary-btn"
+                        onClick={() => setSelectedOfficerGrievance(null)}
+                    >
+                        Back to Grievances
+                    </button>
+                </div>
 
-            <button
-                className="secondary-btn"
-                onClick={loadOfficerGrievances}
-            >
-                Refresh
-            </button>
+                
+<div
+    className="detail-grid"
+    style={{
+        display: "grid",
+        gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+        gap: "16px 30px",
+        margin: "24px 0"
+    }}
+>
+    <div style={{ display: "flex", gap: "12px", alignItems: "baseline" }}>
+        <strong style={{ minWidth: "100px" }}>Subject</strong>
+        <span>{selectedOfficerGrievance.title}</span>
+    </div>
+
+    <div style={{ display: "flex", gap: "12px", alignItems: "baseline" }}>
+        <strong style={{ minWidth: "100px" }}>Contractor</strong>
+        <span>{selectedOfficerGrievance.submittedBy?.name || "—"}</span>
+    </div>
+
+    <div style={{ display: "flex", gap: "12px", alignItems: "baseline" }}>
+        <strong style={{ minWidth: "100px" }}>Category</strong>
+        <span>{selectedOfficerGrievance.category}</span>
+    </div>
+
+    <div style={{ display: "flex", gap: "12px", alignItems: "baseline" }}>
+        <strong style={{ minWidth: "100px" }}>Package</strong>
+        <span>{selectedOfficerGrievance.packageName || "—"}</span>
+    </div>
+
+    <div style={{ display: "flex", gap: "12px", alignItems: "center" }}>
+        <strong style={{ minWidth: "100px" }}>Status</strong>
+        <StatusBadge status={selectedOfficerGrievance.status} />
+    </div>
+
+    <div style={{ gridColumn: "1 / -1" }}>
+        <strong>Description</strong>
+        <p style={{ margin: "6px 0 0" }}>
+            {selectedOfficerGrievance.description}
+        </p>
+    </div>
+</div>
+
+<div
+    className="panel-heading"
+    style={{ marginTop: "28px", marginBottom: "16px" }}
+>
+    <h3>Internal Notes (Officer Only)</h3>
+</div>
+
+{(selectedOfficerGrievance.internalNotes || []).length === 0 ? (
+    <p>No internal notes added yet.</p>
+) : (
+    selectedOfficerGrievance.internalNotes.map((note, index) => (
+        <div
+            key={index}
+            style={{
+                padding: "12px 0",
+                borderBottom: "1px solid #e2e8f0",
+                marginBottom: "8px"
+            }}
+        >
+            <p style={{ margin: "0 0 6px" }}>{note.message}</p>
+            <small>
+                {note.addedBy?.name || "Officer"} ·{" "}
+                {note.createdAt
+                    ? new Date(note.createdAt).toLocaleString("en-IN")
+                    : ""}
+            </small>
         </div>
+    ))
+)}
 
-        {officerGrievances.length === 0 ? (
-            <div className="empty-state">
-                <h3>No assigned grievances</h3>
-                <p>Grievances assigned to your officer account will appear here.</p>
+<form
+    onSubmit={e => {
+        e.preventDefault();
+        addOfficerInternalNote(selectedOfficerGrievance._id);
+    }}
+    style={{ marginTop: "18px" }}
+>
+    <div className="field">
+        <label>Add internal note</label>
+        <textarea
+            rows="5"
+            value={internalNote}
+            onChange={e => setInternalNote(e.target.value)}
+            placeholder="Enter a private note for officers..."
+            style={{ minHeight: "130px" }}
+        />
+    </div>
+
+    <button
+    type="submit"
+    className="primary-btn"
+    style={{
+        width: "auto",
+        minWidth: "130px",
+        height: "44px",
+        padding: "0 24px",
+        marginTop: "8px",
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center"
+    }}
+    disabled={internalLoading || !internalNote.trim()}
+>
+    {internalLoading ? "Submitting..." : "Submit"}
+</button>
+</form>
+
+<div
+    className="panel-heading"
+    style={{ marginTop: "28px", marginBottom: "16px" }}
+>
+    <h3>Internal Attachments (Officer Only)</h3>
+</div>
+
+<div className="field">
+    <label>Upload internal attachment</label>
+
+    <input
+        type="file"
+        accept=".pdf,.jpg,.jpeg,.png,.doc,.docx"
+        onChange={e => setInternalFile(e.target.files[0] || null)}
+    />
+
+    <button
+        type="button"
+        className="primary-btn"
+        disabled={!internalFile || internalLoading}
+        onClick={() =>
+            uploadOfficerInternalAttachment(selectedOfficerGrievance._id)
+        }
+    >
+        {internalLoading ? "Uploading..." : "Upload Attachment"}
+    </button>
+</div>
+
+<div className="internal-attachments-list">
+    {(selectedOfficerGrievance.internalAttachments || []).length === 0 ? (
+        <p>No internal attachments uploaded.</p>
+    ) : (
+        selectedOfficerGrievance.internalAttachments.map((file, index) => (
+            <div
+                key={index}
+                style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "flex-start",
+                    gap: "24px",
+                    padding: "8px 12px",
+                    marginBottom: "6px"
+                }}
+            >
+                <span>Internal Attachment {index + 1}</span>
+
+                <button
+                    type="button"
+                    className="text-btn"
+                    onClick={() =>
+                        downloadOfficerInternalAttachment(
+                            selectedOfficerGrievance._id,
+                            index
+                        )
+                    }
+                >
+                    Download ↓
+                </button>
             </div>
+        ))
+    )}
+</div>
+
+</>
         ) : (
-            <div className="table-wrap">
-                <table>
-                    <thead>
-                        <tr>
-                            <th>Tracking ID</th>
-                            <th>Subject</th>
-                            <th>Contractor</th>
-                            <th>Category</th>
-                            <th>Status</th>
-                            <th>Update Status</th>
-                        </tr>
-                    </thead>
+            <>
+                <div className="panel-heading">
+                    <div>
+                        <h3>My Assigned Grievances</h3>
+                        <p>Review and manage grievances assigned to you.</p>
+                    </div>
 
-                    <tbody>
-                        {officerGrievances.map(grievance => (
-                            <tr key={grievance._id}>
-                                <td>{grievance.trackingId}</td>
-                                <td>{grievance.title}</td>
-                                <td>{grievance.submittedBy?.name || "—"}</td>
-                                <td>{grievance.category}</td>
-                                <td>
-                                    <StatusBadge status={grievance.status} />
-                                </td>
-                                <td>
-                                    <select
-                                        value=""
-                                        onChange={e =>
-                                            updateOfficerStatus(
-                                                grievance._id,
-                                                e.target.value
-                                            )
-                                        }
-                                    >
-                                        <option value="">Change status</option>
-                                        <option value="Acknowledged">Acknowledged</option>
-                                        <option value="Under Review">Under Review</option>
-                                        <option value="Awaiting Contractor">Awaiting Contractor</option>
-                                        <option value="Resolved">Resolved</option>
-                                    </select>
-                                </td>
-                            </tr>
-                        ))}
-                    </tbody>
-                </table>
-            </div>
+                    <button
+                        className="secondary-btn"
+                        onClick={loadOfficerGrievances}
+                    >
+                        Refresh
+                    </button>
+                </div>
+
+                {officerGrievances.length === 0 ? (
+                    <div className="empty-state">
+                        <h3>No assigned grievances</h3>
+                        <p>Grievances assigned to your officer account will appear here.</p>
+                    </div>
+                ) : (
+                    <div className="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Tracking ID</th>
+                                    <th>Subject</th>
+                                    <th>Contractor</th>
+                                    <th>Category</th>
+                                    <th>Status</th>
+                                    <th>Update Status</th>
+                                </tr>
+                            </thead>
+
+                            <tbody>
+                                {officerGrievances.map(grievance => (
+                                    <tr key={grievance._id}>
+                                        <td>
+                                            <button
+                                                type="button"
+                                                className="text-btn"
+                                                onClick={() => setSelectedOfficerGrievance(grievance)}
+                                            >
+                                                {grievance.trackingId}
+                                            </button>
+                                        </td>
+                                        <td>{grievance.title}</td>
+                                        <td>{grievance.submittedBy?.name || "—"}</td>
+                                        <td>{grievance.category}</td>
+                                        <td>
+                                            <StatusBadge status={grievance.status} />
+                                        </td>
+                                        <td>
+                                            <select
+                                                value=""
+                                                onChange={e =>
+                                                    updateOfficerStatus(
+                                                        grievance._id,
+                                                        e.target.value
+                                                    )
+                                                }
+                                            >
+                                                <option value="">Change status</option>
+                                                <option value="Acknowledged">Acknowledged</option>
+                                                <option value="Under Review">Under Review</option>
+                                                <option value="Awaiting Contractor">Awaiting Contractor</option>
+                                                <option value="Resolved">Resolved</option>
+                                            </select>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
+            </>
         )}
     </section>
 )}
+
 
 
                     {page === "notifications" && (
