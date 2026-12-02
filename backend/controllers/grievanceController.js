@@ -7,7 +7,8 @@ const fs = require("fs");
 const {
     calculateSLADeadline,
     calculateWorkingMilliseconds,
-    addWorkingMilliseconds
+    addWorkingMilliseconds,
+    WORKING_MS_PER_DAY
 } = require("../services/slaService");
 
 const { getCurrentTime } = require("../services/testClockService");
@@ -870,15 +871,16 @@ if (!grievance.resolutionCompletedAt) {
 
 const currentTime = await getCurrentTime();
 
-const daysSinceResolution =
-    (currentTime.getTime() -
-        new Date(grievance.resolutionCompletedAt).getTime()) /
-    (1000 * 60 * 60 * 24);
+const workingTimeSinceResolution =
+    await calculateWorkingMilliseconds(
+        grievance.resolutionCompletedAt,
+        currentTime
+    );
 
-if (daysSinceResolution > 10) {
+if (workingTimeSinceResolution > 10 * WORKING_MS_PER_DAY) {
     return res.status(400).json({
         success: false,
-        message: "The 10-day reopening period has expired"
+        message: "The 10-working-day reopening period has expired"
     });
 }
 
