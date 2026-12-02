@@ -11,7 +11,8 @@ const {
     addInternalNote,
     downloadInternalAttachment,
     getOfficerGrievances,
-    reopenGrievance
+    reopenGrievance,
+    closeGrievance
 } = require("../controllers/grievanceController");
 
 const { protect, authorize } = require("../middleware/authMiddleware");
@@ -41,6 +42,13 @@ router.get(
     protect,
     authorize("contractor"),
     getGrievanceByTrackingId
+);
+
+router.patch(
+    "/:id/close",
+    protect,
+    authorize("contractor"),
+    closeGrievance
 );
 
 router.patch(

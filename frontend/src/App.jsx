@@ -56,6 +56,9 @@ function App() {
     const [page, setPage] = useState("dashboard");
     const [form, setForm] = useState(emptyForm);
     const [grievances, setGrievances] = useState([]);
+    const [selectedGrievance, setSelectedGrievance] = useState(null);
+    const [detailLoading, setDetailLoading] = useState(false);
+    const [officerGrievances, setOfficerGrievances] = useState([]);
     const [notifications, setNotifications] = useState([]);
     const [dashboardAnalytics, setDashboardAnalytics] = useState(null);
     const [dashboardLoading, setDashboardLoading] = useState(false);
@@ -102,6 +105,35 @@ function App() {
             setError(err.message);
         }
     };
+
+    const openGrievanceDetails = async (trackingId) => {
+    setError("");
+    setMessage("");
+    setDetailLoading(true);
+
+    try {
+        const data = await apiRequest(
+            `/grievances/track/${trackingId}`
+        );
+
+        setSelectedGrievance(data.grievance);
+    } catch (err) {
+        setError(err.message);
+    } finally {
+        setDetailLoading(false);
+    }
+};
+
+
+
+    const loadOfficerGrievances = async () => {
+    try {
+        const data = await apiRequest("/grievances/officer");
+        setOfficerGrievances(data.grievances || []);
+    } catch (err) {
+        setError(err.message);
+    }
+};
 
     const loadNotifications = async () => {
         try {
@@ -191,16 +223,79 @@ function App() {
             setError(err.message);
         }
     };
+    
+    
+const closeContractorGrievance = async (grievanceId) => {
+    setError("");
+    setMessage("");
+
+    try {
+        const data = await apiRequest(`/grievances/${grievanceId}/close`, {
+            method: "PATCH",
+            body: JSON.stringify({
+                remarks: "Resolution accepted by contractor"
+            })
+        });
+
+        setMessage(data.message || "Grievance closed successfully");
+
+        await loadGrievances();
+        await openGrievanceDetails(selectedGrievance.trackingId);
+    } catch (err) {
+        setError(err.message);
+    }
+};
+
+const reopenContractorGrievance = async (grievanceId) => {
+    setError("");
+    setMessage("");
+
+    try {
+        const data = await apiRequest(`/grievances/${grievanceId}/reopen`, {
+            method: "PATCH",
+            body: JSON.stringify({
+                remarks: "Contractor disputed the resolution"
+            })
+        });
+
+        setMessage(data.message || "Grievance reopened successfully");
+
+        await loadGrievances();
+        await openGrievanceDetails(selectedGrievance.trackingId);
+    } catch (err) {
+        setError(err.message);
+    }
+};
+
+
+    const updateOfficerStatus = async (grievanceId, status) => {
+    setError("");
+    setMessage("");
+
+    try {
+        const data = await apiRequest(`/grievances/${grievanceId}/status`, {
+            method: "PATCH",
+            body: JSON.stringify({ status })
+        });
+
+        setMessage(data.message || "Status updated successfully");
+        await loadOfficerGrievances();
+    } catch (err) {
+        setError(err.message);
+    }
+};
 
     useEffect(() => {
-        if (!token || !user) return;
+    if (!token || !user) return;
 
-        if (user.role === "contractor") {
-            loadGrievances();
-        } else if (user.role === "admin") {
-            loadAdminDashboard();
-        }
-    }, [token, user?.role]);
+    if (user.role === "contractor") {
+        loadGrievances();
+    } else if (user.role === "officer") {
+        loadOfficerGrievances();
+    } else if (user.role === "admin") {
+        loadAdminDashboard();
+    }
+}, [token, user?.role]);
 
     const handleAuth = async (e) => {
         e.preventDefault();
@@ -465,7 +560,13 @@ function App() {
                     <div className="brand-icon">GR</div>
                     <div>
                         <strong>Grievance Portal</strong>
-                        <small>{user.role === "admin" ? "Admin Workspace" : "Contractor Workspace"}</small>
+                        <small>
+    {user.role === "admin"
+        ? "Admin Workspace"
+        : user.role === "officer"
+            ? "Officer Workspace"
+            : "Contractor Workspace"}
+</small>
                     </div>
                 </div>
 
@@ -498,6 +599,20 @@ function App() {
                         <span>⇄</span> Routing Management
                     </button>
                 )}
+
+                {user.role === "officer" && (
+    <button
+        className={`nav-item ${page === "officer-grievances" ? "active" : ""}`}
+        onClick={() => {
+            setPage("officer-grievances");
+            setError("");
+            setMessage("");
+            loadOfficerGrievances();
+        }}
+    >
+        <span>▤</span> My Assigned Grievances
+    </button>
+)}
 
                 {user.role === "contractor" && (
                     <>
@@ -547,7 +662,13 @@ function App() {
                         </div>
                         <div className="profile-details">
                             <strong>{user.name}</strong>
-                            <small>{user.role === "admin" ? "Administrator" : "Contractor"}</small>
+                            <small>
+    {user.role === "admin"
+        ? "Administrator"
+        : user.role === "officer"
+            ? `Officer (${user.officerLevel || "L1"})`
+            : "Contractor"}
+</small>
                         </div>
                     </div>
 
@@ -561,7 +682,11 @@ function App() {
                 <header className="topbar">
                     <div>
                         <span className="topbar-label">
-                            {user.role === "admin" ? "ADMIN WORKSPACE" : "CONTRACTOR WORKSPACE"}
+                            {user.role === "admin"
+    ? "ADMIN WORKSPACE"
+    : user.role === "officer"
+        ? "OFFICER WORKSPACE"
+        : "CONTRACTOR WORKSPACE"}
                         </span>
                         <h2>
                             {page === "dashboard"
@@ -842,25 +967,136 @@ function App() {
                         </section>
                     )}
 
-                    {user.role === "contractor" && page === "grievances" && (
-                        <section className="panel">
-                            <div className="panel-heading">
-                                <div>
-                                    <h3>All grievances</h3>
-                                    <p>Grievances submitted by your account</p>
-                                </div>
-                                <button
-                                    className="primary-btn"
-                                    onClick={openSubmitPage}
-                                >
-                                    + New grievance
-                                </button>
-                            </div>
+                    {/* Contractor Grievance Details */}
+{user.role === "contractor" &&
+    page === "grievances" &&
+    selectedGrievance && (
+        <section className="panel">
+            <div className="panel-heading">
+                <div>
+                    <h3>Grievance Details</h3>
+                    <p>{selectedGrievance.trackingId}</p>
+                </div>
 
-                            <GrievanceTable grievances={grievances} />
-                        </section>
-                    )}
+                <button
+                    className="secondary-btn"
+                    onClick={() => setSelectedGrievance(null)}
+                >
+                    Back to Grievances
+                </button>
+            </div>
 
+            {detailLoading ? (
+                <p>Loading grievance details...</p>
+            ) : (
+                <div className="detail-grid">
+                    <div>
+                        <strong>Subject</strong>
+                        <p>{selectedGrievance.title}</p>
+                    </div>
+                    <div>
+                        <strong>Category</strong>
+                        <p>{selectedGrievance.category}</p>
+                    </div>
+                    <div>
+                        <strong>Package</strong>
+                        <p>{selectedGrievance.packageName || "—"}</p>
+                    </div>
+                    <div>
+                        <strong>Status</strong>
+                        <p><StatusBadge status={selectedGrievance.status} /></p>
+                    </div>
+                    <div>
+                        <strong>Description</strong>
+                        <p>{selectedGrievance.description}</p>
+                    </div>
+                    <div>
+                        <strong>Resolution Remarks</strong>
+                        <p>{selectedGrievance.resolutionRemarks || "Not resolved yet"}</p>
+                    </div>
+                    <div>
+                        <strong>Claim Amount</strong>
+                        <p>{selectedGrievance.claimAmount || "—"}</p>
+                    </div>
+                    <div>
+                        <strong>Related Reference</strong>
+                        <p>{selectedGrievance.relatedReference || "—"}</p>
+                    </div>
+                </div>
+            )}
+            
+            {selectedGrievance.status === "Resolved" && (
+    <div className="detail-actions">
+        <button
+            className="primary-btn"
+            onClick={() => closeContractorGrievance(selectedGrievance._id)}
+        >
+            Accept Resolution & Close
+        </button>
+
+        <button
+            className="secondary-btn"
+            onClick={() => reopenContractorGrievance(selectedGrievance._id)}
+        >
+            Dispute Resolution & Reopen
+        </button>
+    </div>
+)}
+
+{selectedGrievance.status === "Closed" && (
+    <div className="detail-actions">
+        <button
+            className="secondary-btn"
+            onClick={() => reopenContractorGrievance(selectedGrievance._id)}
+        >
+            Dispute Resolution & Reopen
+        </button>
+    </div>
+)}
+
+            <div className="panel-heading">
+                <h3>Status History</h3>
+            </div>
+
+            {(selectedGrievance.statusHistory || []).map((item, index) => (
+                <div key={index} className="history-item">
+                    <strong>{item.toStatus}</strong>
+                    <p>{item.remarks || "Status updated"}</p>
+                    <small>
+                        {item.changedAt
+                            ? new Date(item.changedAt).toLocaleString("en-IN")
+                            : ""}
+                    </small>
+                </div>
+            ))}
+        </section>
+    )}
+
+{/* Contractor Grievance List */}
+{user.role === "contractor" &&
+    page === "grievances" &&
+    !selectedGrievance && (
+        <section className="panel">
+            <div className="panel-heading">
+                <div>
+                    <h3>All grievances</h3>
+                    <p>Grievances submitted by your account</p>
+                </div>
+
+                <button
+                    className="primary-btn"
+                    onClick={openSubmitPage}
+                >
+                    + New grievance
+                </button>
+            </div>
+
+            <GrievanceTable
+                grievances={grievances}
+                onOpen={openGrievanceDetails}
+            />
+        </section>
+    )}
                     {user.role === "admin" && page === "routing" && (
                         <div className="admin-dashboard">
                             <div className="welcome-section">
@@ -1018,6 +1254,79 @@ function App() {
                             </section>
                         </div>
                     )}
+                    
+                    
+{page === "officer-grievances" && user.role === "officer" && (
+    <section className="panel">
+        <div className="panel-heading">
+            <div>
+                <h3>My Assigned Grievances</h3>
+                <p>Review and manage grievances assigned to you.</p>
+            </div>
+
+            <button
+                className="secondary-btn"
+                onClick={loadOfficerGrievances}
+            >
+                Refresh
+            </button>
+        </div>
+
+        {officerGrievances.length === 0 ? (
+            <div className="empty-state">
+                <h3>No assigned grievances</h3>
+                <p>Grievances assigned to your officer account will appear here.</p>
+            </div>
+        ) : (
+            <div className="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Tracking ID</th>
+                            <th>Subject</th>
+                            <th>Contractor</th>
+                            <th>Category</th>
+                            <th>Status</th>
+                            <th>Update Status</th>
+                        </tr>
+                    </thead>
+
+                    <tbody>
+                        {officerGrievances.map(grievance => (
+                            <tr key={grievance._id}>
+                                <td>{grievance.trackingId}</td>
+                                <td>{grievance.title}</td>
+                                <td>{grievance.submittedBy?.name || "—"}</td>
+                                <td>{grievance.category}</td>
+                                <td>
+                                    <StatusBadge status={grievance.status} />
+                                </td>
+                                <td>
+                                    <select
+                                        value=""
+                                        onChange={e =>
+                                            updateOfficerStatus(
+                                                grievance._id,
+                                                e.target.value
+                                            )
+                                        }
+                                    >
+                                        <option value="">Change status</option>
+                                        <option value="Acknowledged">Acknowledged</option>
+                                        <option value="Under Review">Under Review</option>
+                                        <option value="Awaiting Contractor">Awaiting Contractor</option>
+                                        <option value="Resolved">Resolved</option>
+                                    </select>
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+        )}
+    </section>
+)}
+
 
                     {page === "notifications" && (
                         <section className="panel">
@@ -1332,7 +1641,7 @@ function StatusBadge({ status }) {
     );
 }
 
-function GrievanceTable({ grievances }) {
+function GrievanceTable({ grievances, onOpen }) {
     if (!grievances.length) {
         return (
             <div className="empty-state">
@@ -1359,8 +1668,14 @@ function GrievanceTable({ grievances }) {
                 <tbody>
                     {grievances.map(grievance => (
                         <tr key={grievance._id}>
-                            <td className="tracking-id">
-                                {grievance.trackingId}
+                           <td className="tracking-id">
+                                <button
+                                    type="button"
+                                    className="text-btn"
+                                    onClick={() => onOpen(grievance.trackingId)}
+                                >
+                                    {grievance.trackingId}
+                                </button>
                             </td>
                             <td>{grievance.title}</td>
                             <td>{grievance.category}</td>

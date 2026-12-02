@@ -13,6 +13,7 @@ const {
 const { getCurrentTime } = require("../services/testClockService");
 const { createNotifications } = require("../services/notificationService");
 const Routing = require("../models/Routing");
+const { createAuditLog } = require("../services/auditService");
 
 const contractorGrievanceFields =
     "-internalNotes -internalAttachments -__v";
@@ -234,6 +235,15 @@ const grievance = new Grievance({
 
         await grievance.save();
 
+        await createAuditLog({
+    grievance,
+    performedBy: req.user._id,
+    action: "GRIEVANCE_SUBMITTED",
+    field: "status",
+    oldValue: null,
+    newValue: "Submitted"
+});
+
         await createNotifications({
             grievance,
             recipients: [grievance.submittedBy],
@@ -351,6 +361,7 @@ const assignGrievance = async (req, res) => {
         }
 
         const previousStatus = grievance.status;
+        const previousOfficerId = grievance.assignedTo;
 
         grievance.assignedTo = officer._id;
         grievance.assignedLevel = officer.officerLevel;
@@ -369,6 +380,15 @@ const assignGrievance = async (req, res) => {
         });
 
         await grievance.save();
+
+        await createAuditLog({
+    grievance,
+    performedBy: req.user._id,
+    action: "OFFICER_ASSIGNED",
+    field: "assignedTo",
+    oldValue: previousOfficerId,
+    newValue: officer._id
+});
 
         return res.status(200).json({
             success: true,
@@ -544,6 +564,15 @@ const updateGrievanceStatus = async (req, res) => {
 
         await grievance.save();
 
+        await createAuditLog({
+    grievance,
+    performedBy: req.user._id,
+    action: "STATUS_CHANGED",
+    field: "status",
+    oldValue: previousStatus,
+    newValue: status
+});
+
         await createNotifications({
             grievance,
             recipients: [
@@ -608,6 +637,14 @@ const addInternalNote = async (req, res) => {
         });
 
         await grievance.save();
+        await createAuditLog({
+    grievance,
+    performedBy: req.user._id,
+    action: "INTERNAL_NOTE_ADDED",
+    field: "internalNotes",
+    oldValue: null,
+    newValue: message.trim()
+});
 
         return res.status(201).json({
             success: true,
@@ -724,7 +761,84 @@ const getOfficerGrievances = async (req, res) => {
     }
 };
 
-// 10. Contractor reopens grievance
+
+// Contractor accepts resolution and closes grievance
+const closeGrievance = async (req, res) => {
+    try {
+        const grievance = await Grievance.findOne({
+            _id: req.params.id,
+            submittedBy: req.user._id
+        });
+
+        if (!grievance) {
+            return res.status(404).json({
+                success: false,
+                message: "Grievance not found"
+            });
+        }
+
+        if (grievance.status !== "Resolved") {
+            return res.status(400).json({
+                success: false,
+                message: "Only resolved grievances can be closed"
+            });
+        }
+
+        const previousStatus = grievance.status;
+
+        grievance.status = "Closed";
+
+        grievance.statusHistory.push({
+            fromStatus: previousStatus,
+            toStatus: "Closed",
+            changedBy: req.user._id,
+            remarks: req.body.remarks || "Resolution accepted by contractor"
+        });
+
+        await grievance.save();
+
+        await createAuditLog({
+            grievance,
+            performedBy: req.user._id,
+            action: "GRIEVANCE_CLOSED",
+            field: "status",
+            oldValue: previousStatus,
+            newValue: "Closed"
+        });
+
+        await createNotifications({
+            grievance,
+            recipients: [
+                grievance.submittedBy,
+                grievance.assignedTo
+            ],
+            event: "STATUS_CHANGED",
+            subject: `Grievance ${grievance.trackingId} closed`,
+            message: `Contractor has accepted the resolution for grievance ${grievance.trackingId}.`
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: "Grievance closed successfully",
+            grievance: {
+                trackingId: grievance.trackingId,
+                status: grievance.status,
+                statusHistory: grievance.statusHistory
+            }
+        });
+
+    } catch (error) {
+        console.error("Close grievance error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Server error while closing grievance"
+        });
+    }
+};
+
+
+//  Contractor reopens grievance
 const reopenGrievance = async (req, res) => {
     try {
         const grievance = await Grievance.findOne({
@@ -745,6 +859,28 @@ const reopenGrievance = async (req, res) => {
                 message: "Only resolved or closed grievances can be reopened"
             });
         }
+
+        // Reopening is allowed only within 10 days of resolution
+if (!grievance.resolutionCompletedAt) {
+    return res.status(400).json({
+        success: false,
+        message: "Resolution date is unavailable"
+    });
+}
+
+const currentTime = await getCurrentTime();
+
+const daysSinceResolution =
+    (currentTime.getTime() -
+        new Date(grievance.resolutionCompletedAt).getTime()) /
+    (1000 * 60 * 60 * 24);
+
+if (daysSinceResolution > 10) {
+    return res.status(400).json({
+        success: false,
+        message: "The 10-day reopening period has expired"
+    });
+}
 
         if (!SLA_RULES[grievance.assignedLevel]) {
             return res.status(400).json({
@@ -775,6 +911,15 @@ const reopenGrievance = async (req, res) => {
         });
 
         await grievance.save();
+
+        await createAuditLog({
+    grievance,
+    performedBy: req.user._id,
+    action: "GRIEVANCE_REOPENED",
+    field: "status",
+    oldValue: previousStatus,
+    newValue: "Reopened"
+});
 
         await createNotifications({
             grievance,
@@ -816,5 +961,6 @@ module.exports = {
     addInternalNote,
     downloadInternalAttachment,
     getOfficerGrievances,
+    closeGrievance,
     reopenGrievance
 };

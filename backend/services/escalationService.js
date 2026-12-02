@@ -1,3 +1,4 @@
+
 const Grievance = require("../models/Grievance");
 const User = require("../models/User");
 
@@ -7,6 +8,7 @@ const {
 
 const { getCurrentTime } = require("./testClockService");
 const { createNotifications } = require("./notificationService");
+const { createAuditLog } = require("./auditService");
 
 const SLA_RULES = {
     L1: { acknowledgementDays: 2, resolutionDays: 7 },
@@ -64,6 +66,32 @@ const notifyEscalation = async ({
     }
 };
 
+// Add audit logs without undoing a successful escalation
+const logEscalationAudit = async ({
+    grievance,
+    performedBy,
+    action,
+    field,
+    oldValue,
+    newValue
+}) => {
+    try {
+        await createAuditLog({
+            grievance,
+            performedBy,
+            action,
+            field,
+            oldValue,
+            newValue
+        });
+    } catch (error) {
+        console.error(
+            `Audit logging failed for ${grievance.trackingId}:`,
+            error
+        );
+    }
+};
+
 const escalateGrievance = async (grievance, deadline, now) => {
     const currentLevel = grievance.assignedLevel;
 
@@ -106,6 +134,15 @@ const escalateGrievance = async (grievance, deadline, now) => {
         );
 
         if (breached) {
+            await logEscalationAudit({
+                grievance: breached,
+                performedBy: breached.assignedTo,
+                action: "SLA_BREACHED",
+                field: "status",
+                oldValue: grievance.status,
+                newValue: "Breached"
+            });
+
             await notifyEscalation({
                 grievance: breached,
                 recipients: [
@@ -120,6 +157,7 @@ const escalateGrievance = async (grievance, deadline, now) => {
             console.log(
                 `${grievance.trackingId}: Marked as Breached`
             );
+
             return true;
         }
 
@@ -132,11 +170,11 @@ const escalateGrievance = async (grievance, deadline, now) => {
     const snapshotOfficerId = grievance.routingSnapshot?.[snapshotKey];
 
     if (snapshotOfficerId) {
-    // Use the officer saved when this grievance was submitted.
-    nextOfficer = await User.findById(snapshotOfficerId);
+        // Use the officer saved when this grievance was submitted.
+        nextOfficer = await User.findById(snapshotOfficerId);
     } else {
-    // Fallback for older grievances created before routing snapshots existed.
-    nextOfficer = await findOfficer(nextLevel);
+        // Fallback for older grievances created before routing snapshots existed.
+        nextOfficer = await findOfficer(nextLevel);
     }
 
     if (!nextOfficer) {
@@ -210,6 +248,15 @@ const escalateGrievance = async (grievance, deadline, now) => {
     if (!updatedGrievance) {
         return false;
     }
+
+    await logEscalationAudit({
+        grievance: updatedGrievance,
+        performedBy: nextOfficer._id,
+        action: "AUTO_ESCALATED",
+        field: "assignedLevel",
+        oldValue: currentLevel,
+        newValue: nextLevel
+    });
 
     await notifyEscalation({
         grievance: updatedGrievance,
