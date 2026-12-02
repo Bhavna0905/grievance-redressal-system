@@ -1,136 +1,135 @@
+
 # Contractor Grievance Redressal System
 
-A full-stack MERN application designed to manage contractor grievances, track SLA deadlines, and automatically escalate unresolved grievances through multiple officer levels.
+A role-based grievance management platform for contractors, project officers and administrators, featuring SLA tracking, automatic escalation and grievance resolution.
 
 ## Tech Stack
 
-**Frontend**
-- React.js (Vite)
-- JavaScript
-- Tailwind CSS
+- **Frontend:** React.js, Vite, CSS
+- **Backend:** Node.js, Express.js
+- **Database:** MongoDB, Mongoose
+- **Authentication:** JWT, bcryptjs
+- **Deployment:** Vercel, Render, MongoDB Atlas
 
-**Backend**
-- Node.js
-- Express.js
-- MongoDB
-- Mongoose
-- JWT Authentication
-- bcrypt.js
-- Multer
-
-## Features
-
-### 1. Authentication & Role-Based Access
-- Secure user registration and login.
-- JWT-based authentication.
-- Role-based access for Contractors, Officers (L1, L2, L3), and Admin.
-- Password hashing using bcrypt.
-
-### 2. Contractor Grievance Management
-- Submit grievances with package, category, subject, description, claim amount, and related reference.
-- Upload grievance attachments.
-- Track grievance status.
-- View only grievances belonging to the contractor's account.
-- Link similar previously submitted grievances.
-
-### 3. Officer Management
-- Officers can acknowledge and manage assigned grievances.
-- Update grievance status.
-- Request additional information from contractors.
-- Add private internal notes and attachments.
-- Record resolution remarks.
-
-### 4. SLA Management
-- Variant B: Working-hours-based SLA.
-- Working hours: 09:30 AM – 06:00 PM (IST).
-- Sundays, 2nd and 4th Saturdays, and configured holidays are excluded.
-- SLA deadlines are calculated according to grievance level.
-- SLA clock pauses while a grievance is awaiting contractor information.
-- Original and updated deadlines are maintained.
-
-### 5. Automatic Escalation
-- Automatic escalation from L1 to L2 and L2 to L3 when SLA deadlines are breached.
-- Grievances are marked as Breached after the L3 deadline.
-- Routing snapshots preserve the assigned officers for existing grievances.
-- Scheduled escalation checks run automatically.
-- Atomic database updates help prevent duplicate escalations.
-
-### 6. Admin Routing Management
-- Configure officers for each package and grievance category.
-- Assign L1, L2, and L3 officers.
-- Update routing configurations for future grievances.
-
-### 7. Private Notes & Attachments
-- Internal notes are accessible only to authorized officers and admins.
-- Internal attachments are protected through authenticated routes.
-- Contractor APIs exclude internal notes and internal attachments.
-
-### 8. Notifications
-- In-app and email notification outbox records.
-- Notifications for grievance submission, status changes, reopening, and escalation.
-- Notification history and read status.
-
-*Actual email delivery is not configured; email notifications are stored in the outbox.*
-
-### 9. Admin Dashboard
-- Open grievances grouped by level and category.
-- Grievance ageing buckets.
-- Officer-wise breach rate.
-- Average resolution time.
-
-### 10. Test Clock
-- Development-only simulated server clock.
-- Admin can change simulated time to test SLA deadlines and automatic escalation.
-- Supports testing without waiting for actual deadlines.
-
-## Grievance Workflow
-
-`Submitted → Acknowledged → Under Review → Resolved`
-
-Additional transitions:
-- Under Review → Awaiting Contractor
-- Awaiting Contractor → Under Review
-- Resolved → Closed
-- Resolved → Reopened
-- L3 SLA breach → Breached
-
-## Project Structure
+## Architecture
 
 ```text
-grievance-redressal/
-│
-├── backend/
-│   ├── config/
-│   ├── controllers/
-│   ├── middleware/
-│   ├── models/
-│   ├── routes/
-│   ├── services/
-│   ├── uploads/
-│   ├── scripts/
-│   ├── .env
-│   └── server.js
-│
-├── frontend/
-│   ├── src/
-│   ├── public/
-│   └── package.json
-│
-└── README.md
+       CONTRACTOR / OFFICER / ADMIN
+                    |
+                    v
+          +-------------------+
+          |  React + Vite     |
+          |     Frontend      |
+          +-------------------+
+                    |
+                 REST API
+                    |
+                    v
+          +-------------------+
+          |  Node.js +        |
+          |  Express Backend  |
+          +-------------------+
+                    |
+       +------------+------------+
+       |            |            |
+       v            v            v
+  +---------+  +----------+  +----------+
+  | Auth &  |  | Grievance|  | SLA &    |
+  | Roles   |  | Management| | Escalation|
+  +---------+  +----------+  +----------+
+       |            |            |
+       +------------+------------+
+                    |
+                    v
+          +-------------------+
+          |   MongoDB Atlas   |
+          +-------------------+
 ```
 
-## Getting Started
+## Key Features
 
-### Prerequisites
-- Node.js and npm
-- MongoDB Atlas account or local MongoDB instance
-- Git
+- Role-based access: Contractor, L1, L2, L3 and Admin.
+- Grievance submission, tracking and resolution.
+- Package- and category-based officer routing.
+- SLA calculation using working hours.
+- Automatic escalation: L1 → L2 → L3 → Breached.
+- SLA pause/resume during contractor responses.
+- Private internal notes and attachments.
+- Duplicate grievance detection.
+- In-app notifications and audit logs.
+- Admin dashboard with grievance analytics.
+- Holiday and routing management.
+- Contractor resolution acceptance and reopening.
 
-### 1. Clone the Repository
+## Data Model
+
+| Model | Purpose |
+|---|---|
+| User | User details, roles and officer levels |
+| Grievance | Grievance details, status, SLA and history |
+| Routing | Package/category-based officer assignment |
+| Holiday | Configured non-working days |
+| Notification | In-app notifications |
+| AuditLog | Activity and change history |
+| TestClock | Development time simulation |
+
+## Grievance Lifecycle
+
+```text
+             +-----------+
+             | Submitted |
+             +-----+-----+
+                   |
+                   v
+          +----------------+
+          | Acknowledged   |
+          +-------+--------+
+                  |
+                  v
+          +----------------+
+     +--->| Under Review   |<---+
+     |    +-------+--------+    |
+     |            |             |
+     |            v             |
+     |    +----------------+    |
+     +----| Awaiting       |----+
+          | Contractor     |
+          +----------------+
+                  |
+                  v
+          +----------------+
+          |   Resolved     |
+          +-------+--------+
+                  |
+             +----+----+
+             |         |
+             v         v
+         +--------+ +----------+
+         | Closed | | Reopened |
+         +--------+ +----------+
+
+SLA ESCALATION:
+L1  --->  L2  --->  L3  --->  Breached
+```
+
+## SLA Assumptions
+
+- Working hours: 09:30 AM – 06:00 PM IST.
+- One working day = 8.5 working hours.
+- Sundays, 2nd/4th Saturdays and configured holidays are excluded.
+- SLA pauses during Awaiting Contractor status.
+- Expired SLA triggers automatic escalation.
+- Resolved grievances auto-close after 10 working days without a response.
+- Contractors can reopen grievances within 10 working days of resolution.
+- Routing changes apply only to newly submitted grievances.
+
+## Setup & Installation
+
+### 1. Clone Repository
 
 ```bash
 git clone https://github.com/Bhavna0905/grievance-redressal-system.git
-cd grievance-redressal
+cd grievance-redressal-system
 ```
 
 ### 2. Backend Setup
@@ -140,24 +139,22 @@ cd backend
 npm install
 ```
 
-Create a `.env` file inside the backend directory:
+Create `backend/.env`:
 
 ```env
 PORT=5000
 MONGO_URI=your_mongodb_connection_string
-JWT_SECRET=your_jwt_secret
+JWT_SECRET=your_secure_secret
 NODE_ENV=development
 ```
 
-Start the backend:
+Start backend:
 
 ```bash
 npm run dev
 ```
 
-Backend runs on:
-
-`http://localhost:5000`
+Backend runs at `http://localhost:5000`.
 
 ### 3. Frontend Setup
 
@@ -166,50 +163,42 @@ Open another terminal:
 ```bash
 cd frontend
 npm install
+```
+
+Create `frontend/.env`:
+
+```env
+VITE_API_URL=http://localhost:5000/api
+```
+
+Start frontend:
+
+```bash
 npm run dev
 ```
 
-Frontend runs on:
+Frontend runs at `http://localhost:5173`.
 
-`http://localhost:5173`
+### 4. Run Tests
 
-## API Overview
+```bash
+cd backend
+npm test
+```
 
-| Module | Base Route |
-|---|---|
-| Authentication | `/api/auth` |
-| Grievances | `/api/grievances` |
-| Notifications | `/api/notifications` |
-| Admin Dashboard | `/api/admin/dashboard` |
-| Routing Management | `/api/admin/routings` |
-| Test Clock | `/api/admin/test-clock` |
+## Assumptions & Design Decisions
 
-Protected endpoints require a valid JWT token. Admin and officer permissions are enforced through role-based middleware.
+- Public registration creates contractor accounts only.
+- Officer and admin accounts are managed administratively.
+- Contractors can access only their own company's grievances.
+- Internal notes and attachments are restricted to officers and admins.
+- Routing changes affect only new grievances; existing grievances retain their routing snapshot.
+- Duplicate detection checks the same contractor, package and category within 30 days.
+- Email delivery is not required; notification records are maintained in-app.
+- TestClock is intended for development and testing.
 
-## Testing
+## Live Deployment
 
-The application supports development-time testing of:
-- Working-hours SLA calculations.
-- Holiday and non-working-day exclusions.
-- SLA pause and resume.
-- Automatic escalation using the Test Clock.
-- Role-based access and private grievance information.
-
-## Current Project Status
-
-Core application modules implemented:
-- Authentication and authorization.
-- Contractor and officer grievance workflows.
-- SLA calculation and automatic escalation.
-- Admin routing and analytics.
-- Private notes and attachments.
-- Notification outbox.
-- Development Test Clock.
-
-Final work includes comprehensive automated test coverage, audit-trail verification, and end-to-end validation.
-
-## Author
-
-**Bhavna Meemroth**
-
-GitHub: [Bhavna0905](https://github.com/Bhavna0905)
+- **Frontend:** https://grievance-redressal-system-alpha.vercel.app/
+- **Backend:** https://grievance-backend-cddd.onrender.com
+- **Database:** MongoDB Atlas
